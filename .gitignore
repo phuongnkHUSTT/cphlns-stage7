@@ -1,0 +1,11 @@
+target/
+.DS_Store
+
+# Bộ dữ liệu độ nhạy sinh lại được từ bộ nguồn
+dataset/Calibration_*
+dataset/Benchmark_*
+dataset/Diag_*
+
+# Nhật ký chạy thực nghiệm và cache Python
+experiments/logs/
+__pycache__/

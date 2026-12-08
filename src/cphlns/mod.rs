@@ -1,0 +1,409 @@
+// Created by Nguyễn Tùng Dương on 10/08/2026.
+//! CP-HLNS trong một epoch = Algorithm 5 của Problem.pdf (luận văn, Chương 3, mục "Vòng lặp điều khiển",
+//! "Cơ chế phân cấp hai tầng", "Chấp nhận theo tôi luyện mô phỏng").
+//!
+//! Đầu vào là kế hoạch tiếp diễn `S^cont` (đã hoàn chỉnh, khả thi); đầu ra là `S^best` của epoch. Trình tự:
+//! - khởi tạo: `S ← PAR-SP-R(S^cont)`, `S^best ← S`, `θ ← θ_0`;
+//! - mỗi vòng lặp chạy MỘT trong hai nhánh:
+//!   - nhánh JCAR (chỉ ở `Method::Full`) khi `n_stall ≥ n_JCAR` và JCAR áp dụng được;
+//!   - nhánh chuẩn: phá huỷ `D_d` (`destroy.rs`) → sửa chữa `R_r` (`repair.rs`) → PAR-SP-R (`par.rs`);
+//! - ứng viên hoàn chỉnh của cả hai nhánh đi qua cùng một khối: `local_improve` (`localsearch.rs`),
+//!   chấp nhận theo SA, cập nhật `S^best`;
+//! - con trỏ toán tử `(d, r)` tiến một nấc khi thất bại, về đầu khi `S^best` cải thiện; `θ ← α·θ`.
+//!
+//! Kiểu và hàm chính: `solve_epoch`, `Method` (ba phương pháp của Bảng 4), `EpochStats`, `RequestLevelSet` (tập `B`).
+
+pub mod destroy;
+pub mod jcar;
+pub mod localsearch;
+pub mod par;
+pub mod repair;
+
+use crate::common::dissim::Relatedness;
+use crate::common::{Rng, VRPState};
+use crate::config::AlgoParams;
+use repair::{RepairOutcome, RepairRule};
+use std::time::Instant;
+
+/// Số lượt tìm kiếm cục bộ tối đa mỗi vòng lặp (đặc tả: "bounded local search").
+const LOCAL_SEARCH_PASSES: usize = 3;
+
+// -----------------------------------------------------------------------------
+// Thống kê và phương pháp: bộ đếm của một epoch và ba cấu hình của Bảng 4
+// -----------------------------------------------------------------------------
+
+/// Thống kê tìm kiếm của một epoch; bộ mô phỏng cộng dồn qua cả chân trời (thành các cột CSV).
+#[derive(Debug, Clone, Default)]
+pub struct EpochStats {
+    /// Số vòng lặp của vòng `while` trong `solve_epoch`.
+    pub iterations: usize,
+    /// Số lần gọi JCAR (thành công hay không).
+    pub jcar_invocations: usize,
+    /// Số lần cải thiện chặt `S^best` (vượt quá `ε_P`).
+    pub improvements: usize,
+    /// Số ứng viên hoàn chỉnh, khả thi đã được đánh giá.
+    pub candidates: usize,
+    /// Số ứng viên có `P_h` khác lời giải hiện tại; bằng 0 nghĩa là lân cận là một điểm bất động.
+    pub distinct_candidates: usize,
+    /// `|Q(S)|` sau khởi tạo (không cộng dồn: bộ mô phỏng giữ giá trị cuối).
+    pub q_size: usize,
+    // Bộ đếm hoạt động của JCAR (REV-3): chỉ đọc trạng thái, không rút số ngẫu nhiên, không đổi thứ tự tính.
+    /// Số lần JCAR trả về một lời giải hoàn chỉnh (`Some`).
+    pub jcar_success: usize,
+    /// Số ứng viên của JCAR được luật SA chấp nhận.
+    pub jcar_accepted: usize,
+    /// Số ứng viên JCAR được chấp nhận có ít nhất một đơn mới mà lời giải hiện tại (kết quả của nhánh chuẩn + PAR) chưa chèn được.
+    pub jcar_new_gain: usize,
+    /// Số ứng viên JCAR trở thành `S^best` mới (cải thiện chặt vượt `ε_P`).
+    pub jcar_best: usize,
+    /// Số lần quay lui (lấy một điểm quay lui khỏi ngăn xếp) bên trong JCAR.
+    pub jcar_rollback: usize,
+}
+
+impl EpochStats {
+    /// Cộng bộ đếm của thêm một epoch.
+    pub fn add(&mut self, o: &EpochStats) {
+        self.iterations += o.iterations;
+        self.jcar_invocations += o.jcar_invocations;
+        self.improvements += o.improvements;
+        self.candidates += o.candidates;
+        self.distinct_candidates += o.distinct_candidates;
+        self.q_size = o.q_size;
+        self.jcar_success += o.jcar_success;
+        self.jcar_accepted += o.jcar_accepted;
+        self.jcar_new_gain += o.jcar_new_gain;
+        self.jcar_best += o.jcar_best;
+        self.jcar_rollback += o.jcar_rollback;
+    }
+}
+
+/// Ba phương pháp của Bảng 4; khác nhau ở thành phần nào được bật.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// Giữ `S^cont`, gọi PAR-SP-R đúng một lần; không phá huỷ, không JCAR.
+    GreedyPar,
+    /// Đủ nhánh chuẩn (phá huỷ, sửa chữa, PAR, tìm kiếm cục bộ, SA) nhưng không bao giờ gọi JCAR.
+    Standard,
+    /// Nhánh chuẩn cộng JCAR khi bế tắc: CP-HLNS đầy đủ theo đặc tả.
+    Full,
+    /// Biến thể đo (ablation REV-10, không thuộc đặc tả): Greedy-PAR rồi một lượt cải thiện cục bộ `local_improve`.
+    GreedyParLs,
+}
+
+impl Method {
+    /// Nhãn in vào cột `config` của CSV Bảng 4.
+    pub fn label(self) -> &'static str {
+        match self {
+            Method::GreedyPar => "Greedy-PAR",
+            Method::Standard => "CP-HLNS-Std",
+            Method::Full => "Full CP-HLNS",
+            Method::GreedyParLs => "Greedy-PAR+LS",
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Tập B: các toán tử phá huỷ cấp yêu cầu (D1, D2) chưa thử trong vòng hiện tại
+// -----------------------------------------------------------------------------
+
+/// Tập `B ⊆ {D1, D2}` của Algorithm 5. Chỉ `remove` một toán tử khi cả `R1, R2, R3` đều thất bại với nó;
+/// `B` rỗng thì chuyển sang `D3`. Mảng cố định hai phần tử để không cấp phát trong vòng lặp nóng.
+#[derive(Clone, Copy)]
+struct RequestLevelSet {
+    items: [u8; 2],
+    len: usize,
+}
+
+impl RequestLevelSet {
+    /// `B ← {1, 2}`: đầu một vòng cấp yêu cầu mới.
+    fn full() -> Self {
+        Self { items: [1, 2], len: 2 }
+    }
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    /// `B ← B \ {d}`, giữ nguyên thứ tự các phần tử còn lại.
+    fn remove(&mut self, d: u8) {
+        let mut out = 0;
+        for i in 0..self.len {
+            if self.items[i] != d {
+                self.items[out] = self.items[i];
+                out += 1;
+            }
+        }
+        self.len = out;
+    }
+    /// `d ∼ Unif(B)`: rút một số từ `rng` (là một phần của dòng số ngẫu nhiên, đổi thứ tự gọi là đổi kết quả).
+    /// `B` rỗng thì trả `D1` mà không rút số; phía gọi không để xảy ra trường hợp này.
+    fn pick(&self, rng: &mut Rng) -> u8 {
+        if self.len == 0 {
+            1
+        } else {
+            self.items[rng.randint(self.len)]
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Vòng lặp chính: Algorithm 5 trên một epoch
+// -----------------------------------------------------------------------------
+
+/// Giải một epoch từ `S^cont` hoàn chỉnh, khả thi; trả `S^best` và thống kê.
+///
+/// Dừng khi hết ngân sách thời gian `epoch_time_limit` hoặc đủ `max_iterations` vòng (`iters=N`, chỉ dùng để
+/// kiểm bit-chính-xác), hoặc khi `q̂(S) = 0`. Mọi so sánh lợi nhuận trong epoch dùng `P_h` (`incremental_profit`),
+/// không dùng `profit()`, vì `θ_0` được định nghĩa trên thang `P_h`.
+pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: u32) -> (VRPState, EpochStats) {
+    let started = Instant::now();
+    let mut rng = Rng::new(seed);
+    let mut stats = EpochStats::default();
+    // Danh sách láng giềng theo `ρ_ij`, dựng một lần cho cả epoch (D2, PAR-SP-R, JCAR dùng chung).
+    let rel = Relatedness::build(state);
+    // `C_h(S^cont)`: mốc của mọi phép so sánh `P_h` trong epoch.
+    let cont_cost = state.total_cost();
+
+    // Dòng 1 (Algorithm 5): `S ← PAR(S^cont)`, `S^best ← S`.
+    let mut current = state.clone();
+    par::par_sp_r(&mut current, &rel, params);
+    if method == Method::GreedyParLs {
+        localsearch::local_improve(&mut current, LOCAL_SEARCH_PASSES);
+    }
+    let mut best = current.clone();
+    stats.q_size = current.removable_requests().len();
+    // Greedy-PAR (và biến thể Greedy-PAR+LS) dừng ngay sau khởi tạo.
+    if matches!(method, Method::GreedyPar | Method::GreedyParLs) {
+        return (best, stats);
+    }
+
+    // Dòng 2: `B ← {1, 2}`, `d ∼ Unif(B)`, `(r, n_stall, θ) ← (1, 0, θ_0)`.
+    let mut theta = AlgoParams::initial_temperature(best.incremental_profit(cont_cost));
+    let mut b_set = RequestLevelSet::full();
+    let mut d = b_set.pick(&mut rng);
+    let mut r = 1usize;
+    let mut n_stall = 0usize;
+    // `work` là bộ đệm ứng viên `S'`, ghi đè bằng `reuse_from` thay vì `clone()` mỗi vòng.
+    let mut work = current.clone();
+    let mut current_profit = current.incremental_profit(cont_cost);
+    let mut best_profit = best.incremental_profit(cont_cost);
+    // Đặt lại con trỏ về đầu một vòng cấp yêu cầu mới: `B ← {1, 2}`, `d ∼ Unif(B)`, `r ← 1` (rút một số từ `rng`).
+    let reset = |b: &mut RequestLevelSet, d: &mut u8, r: &mut usize, rng: &mut Rng| {
+        *b = RequestLevelSet::full();
+        *d = b.pick(rng);
+        *r = 1;
+    };
+
+    // Dòng 3: lặp đến hết ngân sách.
+    while started.elapsed().as_secs_f64() < params.epoch_time_limit && stats.iterations < params.max_iterations {
+        stats.iterations += 1;
+        // Dòng 4: JCAR khi bế tắc đủ lâu và áp dụng được (còn đơn mới chưa nhận, có cam kết Flexible gỡ được).
+        let jcar_ready = method == Method::Full && n_stall >= params.n_jcar && jcar::applicable(&current);
+        // JCAR tự kết thúc bằng PAR; PAR luỹ đẳng nên khối chung bỏ qua bước PAR cho ứng viên của JCAR.
+        let mut needs_par = true;
+        let has_candidate = if jcar_ready {
+            // Dòng 5–10: nhánh JCAR. Thành công hay không, con trỏ và `n_stall` đều được đặt lại.
+            stats.jcar_invocations += 1;
+            let result = jcar::jcar(&current, &rel, params, &mut rng, &mut stats.jcar_rollback);
+            n_stall = 0;
+            reset(&mut b_set, &mut d, &mut r, &mut rng);
+            match result {
+                Some(s) => {
+                    stats.jcar_success += 1;
+                    work = s;
+                    needs_par = false;
+                    true
+                }
+                None => false,
+            }
+        } else {
+            // Dòng 12: `q̂(S) = ⌈γ·|Q(S)|⌉`; bằng 0 thì không phá huỷ được gì, dừng epoch.
+            let target = destroy::removal_target(&current, params.gamma);
+            if target == 0 {
+                break;
+            }
+            // Dòng 13–15: `D3` không áp dụng được (không còn operation tương lai gỡ được) thì bắt đầu vòng mới.
+            if d == 3 && !destroy::d3_applicable(&current) {
+                reset(&mut b_set, &mut d, &mut r, &mut rng);
+            }
+            // Dòng 16: `S' ← R_r(D_d(S))`. Phá huỷ thất bại hoặc sửa chữa không phủ đủ cam kết thì không có ứng viên.
+            work.reuse_from(&current);
+            let destroyed = match d {
+                1 => destroy::d1_random_removal(&mut work, &mut rng, target),
+                2 => destroy::d2_guided_removal(&mut work, &mut rng, &rel, target),
+                _ => destroy::d3_operation_removal(&mut work, &mut rng, target),
+            };
+            let rule = [RepairRule::Cheapest, RepairRule::Regret2, RepairRule::MinAlternative][r - 1];
+            destroyed && repair::repair(&mut work, &mut rng, rule) == RepairOutcome::Complete
+        };
+
+        // Khối chung cho cả hai nhánh (dòng 7–8 và 17–21): PAR, cải thiện cục bộ, chấp nhận SA, cập nhật `S^best`.
+        let mut new_best = false;
+        if has_candidate {
+            stats.candidates += 1;
+            if needs_par {
+                par::par_sp_r(&mut work, &rel, params);
+            }
+            localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
+            debug_assert!(work.is_complete(), "ứng viên phải phủ đủ cam kết");
+            debug_assert!(work.validate_global(), "ứng viên vi phạm ràng buộc toàn cục");
+
+            let cand_profit = work.incremental_profit(cont_cost);
+            let delta = cand_profit - current_profit;
+            if delta.abs() > 1e-9 {
+                stats.distinct_candidates += 1;
+            }
+            // Luật SA: luôn nhận nếu không kém hơn, ngược lại nhận với xác suất `exp(Δ/θ)`.
+            // Chỉ rút số từ `rng` khi `Δ < 0` (nhờ `||` ngắt sớm) để dòng số ngẫu nhiên tái lập được.
+            // Ablation "không SA" (`simulated_annealing = false`): chỉ nhận ứng viên không kém hơn, không rút số.
+            let accept = delta >= 0.0 || (params.simulated_annealing && rng.uniform() < f64::exp(delta / theta));
+            // Cải thiện chặt vượt `ε_P`: nhiễu dấu phẩy động từ một phép sắp xếp lại cùng chi phí không được đặt lại
+            // con trỏ toán tử và `n_stall` (nếu không, JCAR sẽ bị hoãn vô thời hạn).
+            if cand_profit > best_profit + params.eps_profit {
+                best.reuse_from(&work);
+                best_profit = cand_profit;
+                stats.improvements += 1;
+                new_best = true;
+            }
+            // Bộ đếm JCAR (chỉ đọc `current` và `work`, trước khi hoán đổi).
+            if jcar_ready {
+                stats.jcar_best += usize::from(new_best);
+                if accept {
+                    stats.jcar_accepted += 1;
+                    stats.jcar_new_gain += usize::from(current.unassigned_new().into_iter().any(|i| work.is_served(i)));
+                }
+            }
+            if accept {
+                std::mem::swap(&mut current, &mut work);
+                current_profit = cand_profit;
+            }
+        }
+
+        // Con trỏ toán tử `(d, r)` (dòng 20–41), tiến một nấc mỗi lần thất bại: `r = 1 → 2 → 3`; hết `R3` thì bỏ `d`
+        // khỏi `B` và thử toán tử còn lại; `B` rỗng thì sang `D3`; `D3` thất bại thì bắt đầu vòng mới.
+        // Một lần cải thiện chặt `S^best` đưa con trỏ về đầu.
+        if new_best {
+            n_stall = 0;
+            reset(&mut b_set, &mut d, &mut r, &mut rng);
+        } else if !jcar_ready {
+            // Vòng JCAR đã tự đặt lại con trỏ và `n_stall`; không tính vòng đó là một lần bế tắc.
+            n_stall += 1;
+            if r < 3 {
+                r += 1;
+            } else {
+                r = 1;
+                if d == 3 {
+                    reset(&mut b_set, &mut d, &mut r, &mut rng);
+                } else {
+                    b_set.remove(d);
+                    if !b_set.is_empty() {
+                        d = b_set.pick(&mut rng);
+                    } else if destroy::d3_applicable(&current) {
+                        d = 3;
+                    } else {
+                        reset(&mut b_set, &mut d, &mut r, &mut rng);
+                    }
+                }
+            }
+        }
+        // Dòng 43: hạ nhiệt sau mỗi vòng lặp.
+        theta *= params.alpha;
+    }
+    (best, stats)
+}
+
+// Test: ba phương pháp cho lời giải hợp lệ, tái lập theo seed, nhánh Std không gọi JCAR, PAR luỹ đẳng,
+// và tìm kiếm không bao giờ bỏ một cam kết.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::RawInput;
+    use crate::epoch::RequestClass;
+
+    /// `n` khách thẳng hàng trên trục x, cửa sổ rộng, giá trị tăng dần; chỉ có xe tải.
+    fn instance(n: usize, truck_num: usize) -> VRPState {
+        let input = RawInput {
+            requests: (1..=n).map(|i| vec![20.0 * i as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 80.0 * i as f64, 0.0]).collect(),
+            truck_vel: 1.0,
+            truck_cap: 100.0,
+            truck_num,
+            close: Some(1e6),
+            ..Default::default()
+        };
+        VRPState::new(&input, f64::INFINITY)
+    }
+
+    fn quick_params() -> AlgoParams {
+        AlgoParams { epoch_time_limit: 0.20, ..Default::default() }
+    }
+
+    #[test]
+    fn all_three_methods_return_a_valid_profitable_solution() {
+        for method in [Method::GreedyPar, Method::Standard, Method::Full] {
+            let (best, _) = solve_epoch(&instance(8, 2), &quick_params(), method, 42);
+            assert!(best.is_complete() && best.has_unique_assignments() && best.validate_global(), "{:?}", method);
+            assert!(best.profit().net() > 0.0, "{:?}", method);
+        }
+    }
+
+    /// Cùng seed cho cùng lời giải, trên instance đủ nhỏ để hội tụ trong ngân sách.
+    #[test]
+    fn same_seed_gives_the_same_solution() {
+        let p = AlgoParams { epoch_time_limit: 0.30, ..Default::default() };
+        let (a, _) = solve_epoch(&instance(6, 2), &p, Method::Standard, 7);
+        let (b, _) = solve_epoch(&instance(6, 2), &p, Method::Standard, 7);
+        assert!((a.profit().net() - b.profit().net()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn greedy_par_performs_no_search_iterations() {
+        let (_, stats) = solve_epoch(&instance(6, 2), &quick_params(), Method::GreedyPar, 3);
+        assert_eq!((stats.iterations, stats.jcar_invocations), (0, 0));
+    }
+
+    /// PAR luỹ đẳng: lượt thứ hai không nhận thêm gì; nhờ vậy nhánh JCAR được bỏ qua bước PAR.
+    #[test]
+    fn a_second_par_pass_admits_nothing_more() {
+        let mut st = instance(12, 2);
+        let rel = Relatedness::build(&st);
+        let p = AlgoParams::default();
+        assert!(par::par_sp_r(&mut st, &rel, &p) > 0);
+        let before = st.profit().net();
+        assert_eq!(par::par_sp_r(&mut st, &rel, &p), 0);
+        assert!((st.profit().net() - before).abs() < 1e-9);
+    }
+
+    /// Ablation REV-10: Greedy-PAR+LS không có vòng lặp tìm kiếm và không kém Greedy-PAR (cải thiện cục bộ chỉ nhận nước đi tốt hơn);
+    /// Full không SA vẫn cho lời giải hợp lệ.
+    #[test]
+    fn ablation_variants_return_valid_solutions() {
+        let (greedy, _) = solve_epoch(&instance(10, 2), &quick_params(), Method::GreedyPar, 3);
+        let (ls, stats) = solve_epoch(&instance(10, 2), &quick_params(), Method::GreedyParLs, 3);
+        assert_eq!(stats.iterations, 0);
+        assert!(ls.profit().net() >= greedy.profit().net() - 1e-9);
+        let p = AlgoParams { simulated_annealing: false, ..quick_params() };
+        let (best, _) = solve_epoch(&instance(10, 2), &p, Method::Full, 3);
+        assert!(best.is_complete() && best.has_unique_assignments() && best.validate_global());
+    }
+
+    #[test]
+    fn standard_branch_never_invokes_jcar() {
+        let p = AlgoParams { epoch_time_limit: 0.30, n_jcar: 1, ..Default::default() };
+        let (_, stats) = solve_epoch(&instance(10, 2), &p, Method::Standard, 5);
+        assert!(stats.iterations > 0);
+        assert_eq!(stats.jcar_invocations, 0);
+    }
+
+    #[test]
+    fn search_never_drops_a_commitment() {
+        let mut st = instance(8, 2);
+        crate::insertion::construct_cheapest(&mut st);
+        for id in 0..st.requests.len() {
+            if !st.unserved.contains(&id) {
+                st.class[id] = RequestClass::Flexible;
+            }
+        }
+        let committed: Vec<usize> = (0..st.requests.len()).filter(|&i| st.class[i].is_committed()).collect();
+        assert!(!committed.is_empty());
+        let (best, _) = solve_epoch(&st, &quick_params(), Method::Full, 11);
+        assert!(committed.iter().all(|&id| best.is_served(id)), "cam kết bị bỏ rơi");
+    }
+}

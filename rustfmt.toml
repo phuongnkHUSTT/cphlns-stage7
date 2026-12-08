@@ -1,0 +1,6 @@
+# Cho phép dòng rộng, giữ biểu thức ngắn trên một dòng. Không có dòng này, rustfmt mặc định 100 cột
+# và tách mọi chuỗi gọi phương thức mỗi khi lưu tệp.
+max_width = 160
+use_small_heuristics = "Max"
+# `rustfmt` chạy trơn từ IDE mặc định edition 2015; giữ khớp với Cargo.toml.
+edition = "2021"

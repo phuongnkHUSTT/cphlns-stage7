@@ -1,0 +1,321 @@
+// Created by Nguyễn Tùng Dương on 10/08/2026.
+//! PAR-SP-R = Algorithm 3 của Problem.pdf, giải thích từng bước trong PAR.pdf (luận văn Chương 3, mục "PAR-SP-R").
+//!
+//! Nơi DUY NHẤT nhận đơn mới, và nơi duy nhất tiêu chí là lợi nhuận biên chứ không phải chi phí. Được gọi ở dòng 1 của
+//! Algorithm 5 (khởi tạo), sau mỗi lần sửa chữa thành công (dòng 18) và ở cuối JCAR. Mỗi vòng tái thiết:
+//! 1. liệt kê mọi ứng viên đơn lẻ (mọi đơn mới chưa nhận × mọi vị trí khả thi), `ΔP = v_i − ΔC`;
+//! 2. dựng tập đơn neo `A(S)` (`build_anchor_set`) và với mỗi đơn neo lấy tối đa `K` đối tác gần nhất theo `ρ`
+//!    (`build_restricted_pairs`); mỗi cặp được đánh giá chính xác trên mọi kế hoạch chèn chung `P_ij(S)`;
+//! 3. đơn lẻ và cặp cạnh tranh bình đẳng; chọn theo khoá từ điển `(ΔP, V^keep, N^keep, −A, −|G|)` (`select_best`, `cmp_key`);
+//! 4. dừng khi ứng viên tốt nhất có `ΔP ≤ ε_P`: khả thi chưa đủ, phải có lãi; ngược lại chèn nó (cặp chèn nguyên tử) và lập lại.
+//!
+//! Lợi nhuận đơn lẻ âm không loại một đơn khỏi cặp: hai đơn cùng hướng có thể cùng lỗ khi đi riêng nhưng có lãi khi chung chuyến.
+//! Không dùng số ngẫu nhiên. `best_single_admission` cho JCAR dùng chung luật xếp hạng này.
+
+use crate::common::dissim::Relatedness;
+use crate::common::{Admission, VRPState};
+use crate::config::AlgoParams;
+use crate::insertion::{apply, apply_joint, feasible_positions, joint_positions, pair_compatible, JointPlan, Position};
+use std::cmp::Ordering;
+use std::collections::HashSet;
+
+// -----------------------------------------------------------------------------
+// Ứng viên: nhóm yêu cầu G_c (một đơn hoặc một cặp) cùng kế hoạch chèn ξ_c
+// -----------------------------------------------------------------------------
+
+/// `G_c` kèm kế hoạch chèn: một đơn và vị trí của nó, hoặc một cặp và kế hoạch chèn chung vào cùng một operation.
+enum Group {
+    Single(usize, Position),
+    Pair(usize, usize, JointPlan),
+}
+
+impl Group {
+    /// Các yêu cầu trong nhóm; `|G_c|` là độ dài.
+    fn members(&self) -> Vec<usize> {
+        match self {
+            Group::Single(i, _) => vec![*i],
+            Group::Pair(i, j, _) => vec![*i, *j],
+        }
+    }
+
+    /// Chèn nhóm vào `state`; cặp được chèn nguyên tử (cả hai hoặc không đơn nào).
+    fn apply(&self, state: &mut VRPState) -> bool {
+        match self {
+            Group::Single(i, p) => apply(state, *i, p),
+            Group::Pair(i, j, plan) => apply_joint(state, plan, *i, *j),
+        }
+    }
+}
+
+/// Ứng viên `c = (G_c, ξ_c)` với lợi nhuận biên `ΔP_c = Σ_{G_c} v_i − ΔC_c`.
+struct Candidate {
+    group: Group,
+    marginal_profit: f64,
+}
+
+// -----------------------------------------------------------------------------
+// Vòng tái thiết chính: Algorithm 3
+// -----------------------------------------------------------------------------
+
+/// Lặp các vòng tái thiết cho tới khi không còn ứng viên có lãi; chỉ chèn yêu cầu trong `U^new(S)`. Trả số đơn đã nhận.
+pub fn par_sp_r(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) -> usize {
+    let mut admitted = 0;
+    loop {
+        // Dựng lại từ đầu mỗi vòng: một lần chèn làm dịch lịch, độ trễ cho phép và tải của mọi yêu cầu khác.
+        let unassigned = state.unassigned_new();
+        if unassigned.is_empty() {
+            break;
+        }
+        // Dòng 3–4: mọi ứng viên đơn lẻ; ghi lại `ΔP^S_i` tốt nhất và `|P_i(S)|` của từng đơn cho bước chọn đơn neo.
+        let mut candidates: Vec<Candidate> = Vec::new();
+        let mut best_single: Vec<(usize, f64, usize)> = Vec::new();
+        let mut pos_counts = vec![0usize; state.requests.len()];
+        for &i in &unassigned {
+            let positions = feasible_positions(state, i);
+            let value = state.requests[i].value;
+            pos_counts[i] = positions.len();
+            let mut best = f64::NEG_INFINITY;
+            for p in positions {
+                let profit = value - p.delta_cost;
+                best = best.max(profit);
+                candidates.push(Candidate { group: Group::Single(i, p), marginal_profit: profit });
+            }
+            best_single.push((i, best, pos_counts[i]));
+        }
+        // Dòng 5–14: ứng viên cặp, chỉ từ đơn neo và `K` đối tác gần nhất của nó; đánh giá chính xác, không xấp xỉ.
+        let anchors = build_anchor_set(state, &best_single, params.n_anc);
+        for (i, j) in build_restricted_pairs(state, rel, &anchors, params.k_related) {
+            let value = state.requests[i].value + state.requests[j].value;
+            for plan in joint_positions(state, i, j) {
+                candidates.push(Candidate { marginal_profit: value - plan.delta_cost, group: Group::Pair(i, j, plan) });
+            }
+        }
+        // Dòng 18–24: chọn ứng viên tốt nhất và chèn. Ứng viên nào `apply` thất bại (kế hoạch đã cũ; không nên xảy ra) thì bị bỏ
+        // và lấy ứng viên tốt kế tiếp, thay vì kết thúc PAR khi vẫn còn ứng viên có lãi.
+        let applied = loop {
+            let Some(best) = select_best(state, &candidates, &unassigned, &pos_counts, params) else { break None };
+            let chosen = &candidates[best];
+            // Dòng 21: khả thi chưa đủ, phải có lãi vượt `ε_P`. Đây là chỗ đơn mới bị từ chối.
+            if chosen.marginal_profit <= params.eps_profit {
+                break None;
+            }
+            if chosen.group.apply(state) {
+                // Bộ đếm REV-3 (không đổi lựa chọn): ghi cách đơn được nhận; cặp "âm" khi cả hai đơn đều lỗ nếu đi riêng.
+                let single_negative = |i: usize| best_single.iter().find(|t| t.0 == i).is_none_or(|t| t.1 < 0.0);
+                match &chosen.group {
+                    Group::Single(i, _) => state.admission[*i] = Admission::Single,
+                    Group::Pair(i, j, _) => {
+                        let tag = if single_negative(*i) && single_negative(*j) { Admission::NegativePair } else { Admission::Pair };
+                        (state.admission[*i], state.admission[*j]) = (tag, tag);
+                    }
+                }
+                break Some(chosen.group.members().len());
+            }
+            debug_assert!(false, "PAR: ứng viên khả thi nhưng apply thất bại");
+            candidates.swap_remove(best);
+        };
+        match applied {
+            Some(n) => admitted += n,
+            None => break,
+        }
+    }
+    admitted
+}
+
+/// Lần nhận đơn lẻ tốt nhất theo luật PAR (khoá từ điển của `select_best`), bỏ qua các đơn trong `skip`; trả `(đơn, vị trí, ΔP)`.
+/// JCAR xếp hạng các lần chèn đơn mới bằng hàm này, nên hai thủ tục dùng chung một luật. Không lọc theo `ΔP > 0`: phía gọi tự kiểm.
+pub fn best_single_admission(state: &VRPState, params: &AlgoParams, skip: &HashSet<usize>) -> Option<(usize, Position, f64)> {
+    let unassigned: Vec<usize> = state.unassigned_new().into_iter().filter(|i| !skip.contains(i)).collect();
+    let mut candidates = Vec::new();
+    let mut pos_counts = vec![0usize; state.requests.len()];
+    for &i in &unassigned {
+        let positions = feasible_positions(state, i);
+        pos_counts[i] = positions.len();
+        let value = state.requests[i].value;
+        candidates.extend(positions.into_iter().map(|p| Candidate { marginal_profit: value - p.delta_cost, group: Group::Single(i, p) }));
+    }
+    let best = select_best(state, &candidates, &unassigned, &pos_counts, params)?;
+    let Candidate { group: Group::Single(i, p), marginal_profit } = candidates.swap_remove(best) else { unreachable!() };
+    Some((i, p, marginal_profit))
+}
+
+// -----------------------------------------------------------------------------
+// Giới hạn cặp: tập đơn neo A(S) và tối đa K đối tác cho mỗi đơn neo
+// -----------------------------------------------------------------------------
+
+/// `A(S)`, `b = min{n_anc, |U^new|}` đơn neo: `⌈b/2⌉` đơn có `ΔP^S` đơn lẻ tốt nhất, rồi `⌊b/2⌋` đơn có `v_i` cao nhất trong phần còn lại.
+/// Hoà thì ưu tiên đơn ít vị trí khả thi hơn, rồi mã nhỏ hơn. `ΔP^S` của đơn không có vị trí nào là `-∞`.
+fn build_anchor_set(state: &VRPState, best_single: &[(usize, f64, usize)], n_anc: usize) -> Vec<usize> {
+    let b = usize::min(n_anc, best_single.len());
+    let first = b.div_ceil(2);
+    let tie = |a: &(usize, f64, usize), b: &(usize, f64, usize)| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0));
+    let mut by_profit: Vec<&(usize, f64, usize)> = best_single.iter().collect();
+    by_profit.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal).then_with(|| tie(a, b)));
+    let mut anchors: Vec<usize> = by_profit.iter().take(first).map(|t| t.0).collect();
+    let mut by_value: Vec<&(usize, f64, usize)> = best_single.iter().filter(|t| !anchors.contains(&t.0)).collect();
+    by_value.sort_by(|a, b| state.requests[b.0].value.partial_cmp(&state.requests[a.0].value).unwrap_or(Ordering::Equal).then_with(|| tie(a, b)));
+    anchors.extend(by_value.iter().take(b - first).map(|t| t.0));
+    anchors
+}
+
+/// Với mỗi đơn neo, duyệt danh sách láng giềng theo `ρ` tăng dần và giữ `k` đối tác đầu tiên còn trong `U^new`, khác đơn neo và
+/// tương thích (`pair_compatible`); trả các cặp không thứ tự, đã loại trùng (dòng 6–11 của Algorithm 3).
+fn build_restricted_pairs(state: &VRPState, rel: &Relatedness, anchors: &[usize], k: usize) -> Vec<(usize, usize)> {
+    let unassigned: HashSet<usize> = state.unassigned_new().into_iter().collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for &a in anchors {
+        let partners = rel.neighbours_of(a).iter().copied().filter(|&p| p != a && unassigned.contains(&p) && pair_compatible(state, a, p)).take(k);
+        for p in partners {
+            let key = (a.min(p), a.max(p));
+            if seen.insert(key) {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
+// -----------------------------------------------------------------------------
+// Chọn ứng viên: khoá từ điển của PAR, so ΔP với dung sai ε_P
+// -----------------------------------------------------------------------------
+
+/// `(ΔP_c, V^keep_c, N^keep_c, −A_c, −|G_c|)`.
+type Key = (f64, f64, i64, i64, i64);
+
+/// Chọn theo khoá từ điển `(ΔP_c, V^keep_c, N^keep_c, −A_c, −|G_c|)`, `ΔP_c` so với dung sai `ε_P`: các ứng viên có
+/// `|ΔP_c − ΔP^max| ≤ ε_P` coi là hoà ở thành phần đầu, và chỉ chúng mới phải tính các thành phần `keep` tốn kém:
+/// - `V^keep`: tổng giá trị các đơn mới khác vẫn còn chèn được sau khi chèn `c` (giữ lại nhiều giá trị cho các vòng sau);
+/// - `N^keep`: tổng số vị trí khả thi còn lại của các đơn đó (giữ độ linh hoạt);
+/// - `A_c`: tổng `|P_i(S)|` hiện tại của các đơn trong nhóm; tối đa `−A_c` nghĩa là ưu tiên nhóm khan hiếm lựa chọn;
+/// - `−|G_c|`: hoà hết thì đơn lẻ trước cặp.
+/// Không dùng số ngẫu nhiên. Trả `None` khi không có ứng viên.
+fn select_best(state: &VRPState, candidates: &[Candidate], unassigned: &[usize], pos_counts: &[usize], params: &AlgoParams) -> Option<usize> {
+    let max_profit = candidates.iter().map(|c| c.marginal_profit).fold(f64::NEG_INFINITY, f64::max);
+    let contenders: Vec<usize> = (0..candidates.len()).filter(|&i| (candidates[i].marginal_profit - max_profit).abs() <= params.eps_profit).collect();
+    if max_profit <= params.eps_profit || contenders.len() == 1 {
+        return contenders.first().copied();
+    }
+    // Chèn thử từng ứng viên đang hoà vào bản sao `probe` để đo `V^keep`, `N^keep`.
+    let mut best: Option<(usize, Key)> = None;
+    let mut probe = state.clone();
+    for idx in contenders {
+        let cand = &candidates[idx];
+        probe.reuse_from(state);
+        if !cand.group.apply(&mut probe) {
+            continue;
+        }
+        let members = cand.group.members();
+        let (mut v_keep, mut n_keep) = (0.0, 0i64);
+        for &j in unassigned.iter().filter(|j| !members.contains(j)) {
+            let n = feasible_positions(&probe, j).len();
+            if n > 0 {
+                v_keep += probe.requests[j].value;
+            }
+            n_keep += n as i64;
+        }
+        let a_c: i64 = members.iter().map(|&i| pos_counts[i] as i64).sum();
+        let key: Key = (cand.marginal_profit, v_keep, n_keep, -a_c, -(members.len() as i64));
+        if best.as_ref().is_none_or(|(_, b)| cmp_key(&key, b) == Ordering::Greater) {
+            best = Some((idx, key));
+        }
+    }
+    // Mọi ứng viên dẫn đầu đều chèn thử thất bại: không còn gì để nhận, kết thúc vòng.
+    best.map(|(idx, _)| idx)
+}
+
+/// Thứ tự từ điển có dung sai trên các ứng viên đang hoà: `ΔP_c` của chúng đều cách `ΔP^max` không quá `ε_P`, nên hoà ở
+/// thành phần đầu và `V^keep`, `N^keep`, `−A_c`, `−|G_c|` quyết định; `ΔP_c` chính xác chỉ phá hoà khi mọi thành phần khác bằng nhau.
+fn cmp_key(a: &Key, b: &Key) -> Ordering {
+    a.1.partial_cmp(&b.1)
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| a.2.cmp(&b.2))
+        .then_with(|| a.3.cmp(&b.3))
+        .then_with(|| a.4.cmp(&b.4))
+        .then_with(|| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal))
+}
+
+// Test: chỉ nhận đơn có lãi, nhận cặp mà từng đơn lẻ đều lỗ, cặp chèn nguyên tử, không đụng cam kết,
+// `n_anc = 0` suy biến về PAR-S, và luật hoà theo `ε_P`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::RawInput;
+    use crate::epoch::RequestClass;
+
+    fn params() -> AlgoParams {
+        AlgoParams { n_anc: 8, k_related: 4, eps_profit: 1e-9, ..Default::default() }
+    }
+
+    fn state(rows: Vec<Vec<f64>>, truck_num: usize) -> VRPState {
+        let input = RawInput { requests: rows, truck_vel: 1.0, truck_cap: 100.0, truck_num, close: Some(1e6), ..Default::default() };
+        VRPState::new(&input, f64::INFINITY)
+    }
+
+    /// Hai khách gần nhau, xa kho: đi riêng thì mỗi đơn đều lỗ, đi chung thì có lãi.
+    fn far_pair(truck_num: usize) -> VRPState {
+        state(vec![vec![200.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 250.0, 0.0], vec![200.0, 5.0, 1.0, 0.0, 0.0, 0.0, 1e6, 250.0, 0.0]], truck_num)
+    }
+
+    fn run(st: &mut VRPState, p: &AlgoParams) -> usize {
+        let rel = Relatedness::build(st);
+        par_sp_r(st, &rel, p)
+    }
+
+    #[test]
+    fn admits_profitable_requests_and_leaves_unprofitable_ones() {
+        let mut st = state(vec![vec![10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1000.0, 0.0], vec![100.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 5.0, 0.0]], 2);
+        assert_eq!(run(&mut st, &params()), 1);
+        assert!(st.unassigned_new().contains(&1));
+        assert!(st.profit().net() > 0.0);
+    }
+
+    /// Lý do có ứng viên cặp: nhận một cặp mà từng đơn lẻ đều lỗ.
+    #[test]
+    fn admits_a_pair_that_is_unprofitable_as_two_singles() {
+        let mut st = far_pair(2);
+        for id in 0..2 {
+            let best = feasible_positions(&st, id).iter().map(|p| st.requests[id].value - p.delta_cost).fold(f64::NEG_INFINITY, f64::max);
+            assert!(best < 0.0, "đơn {} phải lỗ khi đi riêng", id);
+        }
+        assert_eq!(run(&mut st, &params()), 2);
+        assert!(st.profit().net() > 0.0);
+        assert!(st.truck_trips.iter().flatten().any(|t| t.stops.contains(&0) && t.stops.contains(&1)));
+    }
+
+    #[test]
+    fn pair_admission_is_atomic() {
+        let mut st = far_pair(1);
+        run(&mut st, &params());
+        let served: usize = st.truck_trips.iter().flatten().map(|t| t.stops.len()).sum();
+        assert!(served == 0 || served == 2);
+        assert!(st.has_unique_assignments());
+    }
+
+    #[test]
+    fn par_only_touches_new_requests() {
+        let mut st = state((1..=3).map(|i| vec![10.0 * i as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1000.0, 0.0]).collect(), 2);
+        st.class[0] = RequestClass::Flexible;
+        run(&mut st, &params());
+        assert!(st.unassigned_committed().contains(&0), "cam kết là việc của R_1/R_2/R_3");
+    }
+
+    /// `n_anc = 0` thì không có cặp nào: PAR suy biến về PAR-S.
+    #[test]
+    fn zero_anchors_degenerates_to_single_request_admission() {
+        let mut st = far_pair(2);
+        let p = AlgoParams { n_anc: 0, k_related: 0, eps_profit: 1e-9, ..Default::default() };
+        assert_eq!(run(&mut st, &p), 0);
+    }
+
+    /// Trong phạm vi `ε_P`, lợi nhuận biên coi là hoà: giữ lại nhiều giá trị chèn được hơn thắng một `ΔP_c` lớn hơn 1e-9.
+    #[test]
+    fn marginal_profits_within_tolerance_tie_and_secondary_terms_decide() {
+        let keeps_more: Key = (100.0, 50.0, 3, -2, -1);
+        let slightly_richer: Key = (100.0 + 1e-9, 40.0, 9, 0, -1);
+        assert_eq!(cmp_key(&keeps_more, &slightly_richer), Ordering::Greater);
+        let single: Key = (100.0, 50.0, 3, -2, -1);
+        let pair: Key = (100.0, 50.0, 3, -2, -2);
+        assert_eq!(cmp_key(&single, &pair), Ordering::Greater, "hoà hết thì ưu tiên chèn đơn");
+    }
+}
