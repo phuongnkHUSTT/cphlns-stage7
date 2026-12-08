@@ -9,3 +9,6 @@ dataset/Diag_*
 # Nhật ký chạy thực nghiệm và cache Python
 experiments/logs/
 __pycache__/
+
+# Kết quả của bộ chạy kịch bản (gửi riêng, không commit)
+results/
