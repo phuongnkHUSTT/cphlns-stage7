@@ -220,31 +220,82 @@ mod tests {
         assert!(!applicable(&one_request_state()));
     }
 
-    #[test]
-    fn jcar_result_always_covers_every_commitment() {
+    /// Ba yêu cầu trên trục hoành: A (0) ở x = 10, B (1) ở x = −10, N (2) ở x = 1 (giá trị cao). Hai xe tải sức chứa `cap`,
+    /// mỗi yêu cầu nặng 1; `T = 45` và `δ = 60` nên mỗi xe chỉ chạy được một chuyến. A và B là cam kết Flexible,
+    /// mỗi đơn nằm một mình trên một xe; N là đơn mới chưa chèn.
+    fn two_truck_state(cap: f64) -> VRPState {
         let input = RawInput {
-            requests: (1..=6).map(|i| vec![20.0 * i as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 200.0, 0.0]).collect(),
+            requests: vec![
+                vec![10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 50.0, 0.0],
+                vec![-10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 50.0, 0.0],
+                vec![1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1_000.0, 0.0],
+            ],
             truck_vel: 1.0,
-            truck_cap: 100.0,
+            truck_cap: cap,
             truck_num: 2,
-            close: Some(1e6),
+            close: Some(45.0),
             ..Default::default()
         };
         let mut st = VRPState::new(&input, f64::INFINITY);
-        crate::insertion::construct_cheapest(&mut st);
-        for id in 0..4 {
-            st.class[id] = RequestClass::Flexible;
+        st.current_time = 0.0;
+        for (req, truck) in [(0usize, 0usize), (1, 1)] {
+            let pos = feasible_positions(&st, req).into_iter().find(|p| p.vehicle_idx == truck).expect("vị trí chuyến mới");
+            assert!(apply(&mut st, req, &pos));
         }
-        for id in 4..6 {
-            st.class[id] = RequestClass::New;
-        }
+        st.class[0] = RequestClass::Flexible;
+        st.class[1] = RequestClass::Flexible;
+        st.class[2] = RequestClass::New;
+        st
+    }
+
+    fn lanes(st: &VRPState) -> Vec<Vec<usize>> {
+        st.vehicles().flat_map(|(_, _, trips)| trips.iter().map(|t| t.stops.clone())).collect()
+    }
+
+    /// A7: ca thành công. N có lãi và chèn được; JCAR phải thật sự được gọi, trả `Some`, phục vụ N cùng mọi cam kết,
+    /// và không sửa lời giải đầu vào.
+    #[test]
+    fn jcar_admits_the_target_and_keeps_every_commitment() {
+        let st = two_truck_state(2.0);
+        assert!(applicable(&st), "ca test phải gọi được JCAR");
+        let before = lanes(&st);
         let rel = Relatedness::build(&st);
-        if applicable(&st) {
-            if let Some(result) = jcar(&st, &rel, &params(), &mut Rng::new(3), &mut 0) {
-                assert!(result.is_complete());
-                assert!(result.has_unique_assignments());
-                assert!(result.validate_global());
-                assert!((0..4).all(|id| result.is_served(id)));
+        let mut rollbacks = 0;
+        let result = jcar(&st, &rel, &params(), &mut Rng::new(3), &mut rollbacks).expect("JCAR phải thành công");
+        assert_eq!(lanes(&st), before, "JCAR không được sửa lời giải đầu vào");
+        assert!(result.is_complete() && result.has_unique_assignments() && result.validate_global());
+        assert!(result.is_served(0) && result.is_served(1), "mọi cam kết phải được phục vụ");
+        assert!(result.is_served(2), "đơn mục tiêu N phải được nhận");
+        assert_eq!(rollbacks, 0);
+    }
+
+    /// A7: ca quay lui. Sức chứa 1: chèn N trước thì A và B từng đơn vẫn còn chỗ (xe còn lại) nhưng không đủ chỗ cho cả hai.
+    /// JCAR phải quay lui đúng một lần, cấm N (veto), chèn lại cả hai cam kết và trả `Some` không có N.
+    #[test]
+    fn jcar_rolls_back_a_new_request_that_starves_a_commitment() {
+        let st = two_truck_state(1.0);
+        assert!(applicable(&st));
+        assert!(feasible_positions(&st, 2).is_empty(), "N phải đang bị chặn để trở thành đơn mục tiêu");
+        let rel = Relatedness::build(&st);
+        let mut rollbacks = 0;
+        let result = jcar(&st, &rel, &params(), &mut Rng::new(3), &mut rollbacks).expect("JCAR phải trả lời giải hoàn chỉnh");
+        assert_eq!(rollbacks, 1, "phải quay lui đúng một lần");
+        assert!(result.is_complete() && result.has_unique_assignments() && result.validate_global());
+        assert!(result.is_served(0) && result.is_served(1));
+        assert!(!result.is_served(2), "N bị veto và không còn chỗ ở PAR cuối");
+    }
+
+    /// A7: kết quả không phụ thuộc hạt giống ở cả hai ca (mọi lần chạy đều phủ đủ cam kết).
+    #[test]
+    fn jcar_result_always_covers_every_commitment() {
+        for cap in [1.0, 2.0] {
+            for seed in 0..20 {
+                let st = two_truck_state(cap);
+                assert!(applicable(&st));
+                let rel = Relatedness::build(&st);
+                let result = jcar(&st, &rel, &params(), &mut Rng::new(seed), &mut 0).expect("JCAR phải thành công");
+                assert!(result.is_complete() && result.validate_global());
+                assert!(result.is_served(0) && result.is_served(1));
             }
         }
     }

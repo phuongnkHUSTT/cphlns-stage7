@@ -292,6 +292,42 @@ mod tests {
         assert!(st.has_unique_assignments());
     }
 
+    /// A7: PAR không xét đơn chưa xuất hiện hay đã bị từ chối, dù chúng rất có lãi.
+    #[test]
+    fn par_ignores_unrevealed_and_rejected_requests() {
+        let mut st = state((1..=3).map(|i| vec![10.0 * i as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1000.0, 0.0]).collect(), 2);
+        st.class[0] = RequestClass::Unrevealed;
+        st.class[1] = RequestClass::Rejected;
+        assert_eq!(run(&mut st, &params()), 1);
+        assert!(!st.is_served(0) && !st.is_served(1) && st.is_served(2));
+    }
+
+    /// A7: với ngưỡng `ε_P` lớn hơn lợi nhuận biên, PAR không nhận đơn (lợi nhuận phải vượt `ε_P` thật sự).
+    #[test]
+    fn par_requires_profit_above_the_tolerance() {
+        let mut st = state(vec![vec![10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 25.0, 0.0]], 1);
+        // chi phí chuyến mới = 20 (đi và về), lợi nhuận biên = 5
+        assert_eq!(run(&mut st, &AlgoParams { eps_profit: 5.0, ..params() }), 0);
+        assert_eq!(run(&mut st, &AlgoParams { eps_profit: 4.9, ..params() }), 1);
+    }
+
+    /// A7: lợi nhuận biên `v_i − ΔC` mà PAR dùng khớp với chênh lệch chi phí tính lại từ đầu sau khi chèn.
+    #[test]
+    fn marginal_cost_matches_the_recomputed_cost_difference() {
+        let mut st = state((1..=5).map(|i| vec![7.0 * i as f64, (i % 2) as f64 * 9.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1000.0, 0.0]).collect(), 2);
+        st.current_time = 0.0;
+        for id in 0..4 {
+            let pos = feasible_positions(&st, id).into_iter().next().unwrap();
+            assert!(crate::insertion::apply(&mut st, id, &pos));
+        }
+        for pos in feasible_positions(&st, 4) {
+            let mut probe = st.clone();
+            let before = probe.total_cost();
+            assert!(crate::insertion::apply(&mut probe, 4, &pos));
+            assert!((probe.total_cost() - before - pos.delta_cost).abs() < 1e-6, "ΔC {} khác chênh lệch thực {}", pos.delta_cost, probe.total_cost() - before);
+        }
+    }
+
     #[test]
     fn par_only_touches_new_requests() {
         let mut st = state((1..=3).map(|i| vec![10.0 * i as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1000.0, 0.0]).collect(), 2);

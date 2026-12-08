@@ -31,10 +31,34 @@ pub struct Ctx {
     pub close_time: f64,
 }
 
-/// Cỡ bộ đệm trên stack cho các phép kiểm khả thi; operation dài hơn bị coi là không khả thi (không báo lỗi).
-/// Đây là giới hạn cài đặt, không phải ràng buộc của đặc tả; operation dài nhất từng quan sát có 9 điểm dừng,
-/// cần kiểm lại nếu chạy trên instance dày hơn.
+/// Cỡ bộ đệm trên stack cho các phép kiểm khả thi (đường nhanh). Operation dài hơn dùng bộ đệm động tái sử dụng
+/// (`with_buffers`), không còn bị coi là không khả thi (v1.0 âm thầm loại chuyến trên 64 điểm dừng).
 const MAX_STOPS: usize = 64;
+
+thread_local! {
+    /// Bộ đệm động tái sử dụng cho chuyến dài hơn `MAX_STOPS` điểm dừng (chỉ cấp phát lại khi cần lớn hơn).
+    static LONG_BUF_A: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LONG_BUF_B: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Gọi `f` với hai bộ đệm độ dài `n`: trên stack khi `n ≤ MAX_STOPS` (đường nhanh, không cấp phát),
+/// ngược lại dùng bộ đệm động tái sử dụng của luồng. Hàm `f` không được gọi lại `with_buffers` (không lồng nhau).
+fn with_buffers<T>(n: usize, f: impl FnOnce(&mut [f64], &mut [f64]) -> T) -> T {
+    if n <= MAX_STOPS {
+        let (mut a, mut b) = ([0.0; MAX_STOPS], [0.0; MAX_STOPS]);
+        f(&mut a[..n], &mut b[..n])
+    } else {
+        LONG_BUF_A.with_borrow_mut(|a| {
+            LONG_BUF_B.with_borrow_mut(|b| {
+                a.clear();
+                a.resize(n, 0.0);
+                b.clear();
+                b.resize(n, 0.0);
+                f(a, b)
+            })
+        })
+    }
+}
 
 /// Một operation kèm lịch trình đã tính. Phần dư của xe tải đang chạy bắt đầu tại `start_node`;
 /// phần đã thực thi của nó có `returns_to_depot = false`. Các mốc giờ chỉ đúng sau lần `eval`/`eval_fixed_dep` gần nhất.
@@ -208,14 +232,14 @@ impl Trip {
     /// `min_dep` là giờ rời sớm nhất do làn xe áp đặt (ví dụ chuyến trước + `δ^m`, hoặc `t_h`). Cùng các ràng buộc với `eval_inner`
     /// nhưng không cấp phát và không tính độ trễ cho phép; sức chứa do phía gọi (`check_insertion`, `check_joint`) kiểm.
     fn check_sequence(&self, n: usize, stop: impl Fn(usize) -> usize, min_dep: f64, c: &Ctx) -> Option<(f64, f64, f64)> {
-        let (d, v, r) = (&c.dist, c.mode.vel, &c.requests);
         debug_assert!(n > 0, "check_sequence không xử lý dãy rỗng");
-        if n > MAX_STOPS {
-            return None;
-        }
+        with_buffers(n, |u, collected| self.check_sequence_buf(n, &stop, min_dep, c, u, collected))
+    }
+
+    fn check_sequence_buf(&self, n: usize, stop: &impl Fn(usize) -> usize, min_dep: f64, c: &Ctx, u: &mut [f64], collected: &mut [f64]) -> Option<(f64, f64, f64)> {
+        let (d, v, r) = (&c.dist, c.mode.vel, &c.requests);
         // Bước 1: giờ rời muộn nhất còn kịp mọi cửa sổ.
-        let mut u = [0.0; MAX_STOPS];
-        self.latest_starts(n, &stop, c, &mut u);
+        self.latest_starts(n, stop, c, u);
         let latest_dep = u[0] - d[self.start_node][stop(0) + 1] / v;
 
         // Bước 2: giờ rời sớm nhất; chuyến từ kho không được rời trước khi mọi yêu cầu trong chuyến đã xuất hiện.
@@ -230,10 +254,9 @@ impl Trip {
             return None;
         }
         // Bước 3: lùi giờ rời để hấp thụ thời gian chờ (giờ về không đổi).
-        let depart = depart + self.departure_shift(n, &stop, depart, c);
+        let depart = depart + self.departure_shift(n, stop, depart, c);
 
         // Bước 4: duyệt xuôi, kiểm `ℓ_i` và `L^D`; ghi lại lúc phục vụ xong từng khách để kiểm `L^W`.
-        let mut collected = [0.0; MAX_STOPS];
         let (mut prev, mut time, mut dist) = (self.start_node, depart, 0.0);
         for (i, slot) in collected.iter_mut().enumerate().take(n) {
             let id = stop(i);
@@ -336,7 +359,7 @@ impl Trip {
         }
         // Bước 1: loại dãy quá dài, mã không hợp lệ hoặc yêu cầu trùng.
         let n = self.stops.len();
-        if n > MAX_STOPS || self.stops.iter().any(|&s| s >= r.len()) {
+        if self.stops.iter().any(|&s| s >= r.len()) {
             return false;
         }
         if (0..n).any(|i| self.stops[i + 1..].contains(&self.stops[i])) {
@@ -344,9 +367,10 @@ impl Trip {
         }
 
         // Bước 2: chọn giờ rời (giữ nguyên hoặc sớm nhất rồi lùi), như trong `check_sequence`.
-        let mut u = [0.0; MAX_STOPS];
-        self.latest_starts(n, &|i| self.stops[i], c, &mut u);
-        let latest_dep = u[0] - d[self.start_node][self.stops[0] + 1] / v;
+        let latest_dep = with_buffers(n, |u, _| {
+            self.latest_starts(n, &|i| self.stops[i], c, u);
+            u[0] - d[self.start_node][self.stops[0] + 1] / v
+        });
         let released = if self.is_residual() { self.start_time } else { self.stops.iter().fold(0.0, |m, &s| f64::max(m, r[s].request_time)) };
         if fixed_departure {
             if self.depart_time < released - 1e-9 || self.depart_time > latest_dep + 1e-9 {
@@ -475,6 +499,24 @@ mod tests {
     use super::*;
     use crate::common::test_support::*;
     use crate::common::{RawInput, VRPState, VehicleType};
+
+    /// A7: chuyến trên 64 điểm dừng vẫn được đánh giá đúng (v1.0 coi là không khả thi) và cho cùng kết quả với cách tính tay.
+    #[test]
+    fn trips_longer_than_the_stack_buffer_are_evaluated() {
+        let n = 80;
+        let rows = (0..=n).map(|i| vec![(i + 1) as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 100_000.0, 0.0, 1.0]).collect();
+        let mut state = state_from_rows(rows, f64::INFINITY, 100_000.0);
+        state.truck.cap = 1_000.0;
+        let c = state.ctx(VehicleType::Truck);
+        let mut trip = Trip::new((0..n).collect(), 0.0);
+        assert!(trip.eval(&c), "chuyến {} điểm dừng phải khả thi", n);
+        // đi thẳng ra x = n (n đơn vị), phục vụ n lần 1 đơn vị, quay về n đơn vị
+        assert!((trip.return_time - 3.0 * n as f64).abs() < 1e-9);
+        // chèn thêm điểm thứ 81 ở cuối: vẫn khả thi, tăng quãng đường đúng 2 đơn vị
+        let (d_dist, ret, _) = trip.check_insertion(n, n, 0.0, &c).expect("chèn vào chuyến dài phải khả thi");
+        assert!((d_dist - 2.0).abs() < 1e-9);
+        assert!((ret - (3.0 * n as f64 + 3.0)).abs() < 1e-9);
+    }
 
     /// Điều kiện (9) ở mục "Tính khả thi": `s_i` làm trễ điểm dừng sau và giờ về (25 và 50 thay vì 20 và 40).
     #[test]
