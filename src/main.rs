@@ -135,6 +135,51 @@ fn solve(path: &str, args: &Args) -> Result<(), String> {
 }
 
 // -----------------------------------------------------------------------------
+// --fingerprint: dấu vân tay hồi quy (chỉ đo, không đổi thuật toán)
+// -----------------------------------------------------------------------------
+
+/// Chạy một instance bằng một phương pháp với trần vòng lặp cố định (không giới hạn thời gian) và in một dòng JSON:
+/// lợi nhuận, lớp cuối của từng yêu cầu và toàn bộ lộ trình (mốc giờ làm tròn 1e-6). Dùng để kiểm tra hồi quy.
+fn fingerprint(path: &str, args: &Args) -> Result<(), String> {
+    let data: RawInput = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let method = match args.str("method").unwrap_or("full") {
+        "greedy" => Method::GreedyPar,
+        "std" => Method::Standard,
+        "full" => Method::Full,
+        other => return Err(format!("method không hợp lệ: {}", other)),
+    };
+    let params = config::AlgoParams {
+        epoch_time_limit: f64::INFINITY,
+        epochs: args.usize("epochs", 40),
+        max_iterations: args.usize("iters", 200),
+        ..config::AlgoParams::calibrated()
+    };
+    let seed = args.usize("seed", 42) as u32;
+    let mut sim = simulator::Simulator::new(&data, method, params, seed);
+    sim.run();
+    let st = &sim.state;
+    let p = st.profit();
+    let r6 = |x: f64| (x * 1e6).round() / 1e6;
+    let classes: Vec<String> = st.class.iter().map(|c| format!("{:?}", c)).collect();
+    let mut lanes = Vec::new();
+    for (v, idx, trips) in st.vehicles() {
+        let ts: Vec<serde_json::Value> = trips
+            .iter()
+            .map(|t| serde_json::json!({"start": t.start_node, "stops": t.stops, "ret": t.returns_to_depot, "dep": r6(t.depart_time), "back": r6(t.return_time)}))
+            .collect();
+        lanes.push(serde_json::json!({"veh": format!("{:?}{}", v, idx), "trips": ts}));
+    }
+    let out = serde_json::json!({
+        "file": path, "method": method.label(), "seed": seed, "iters": params.max_iterations, "epochs": params.epochs,
+        "value": r6(p.value), "cost": r6(p.cost), "profit": r6(p.net()),
+        "iterations": sim.stats.search.iterations, "jcar": sim.stats.search.jcar_invocations,
+        "classes": classes, "lanes": lanes
+    });
+    println!("{}", out);
+    Ok(())
+}
+
+// -----------------------------------------------------------------------------
 // main: chọn chế độ theo tham số đầu tiên
 // -----------------------------------------------------------------------------
 
@@ -146,6 +191,10 @@ fn main() {
     }
     let args = Args(argv[2..].to_vec());
     let result = match argv[1].as_str() {
+        "--fingerprint" => match argv.get(2) {
+            Some(path) => fingerprint(path, &args),
+            None => fail("cần đường dẫn tệp instance"),
+        },
         "--solve" => match argv.get(2) {
             Some(path) => solve(path, &args),
             None => fail("cần đường dẫn tệp instance"),
