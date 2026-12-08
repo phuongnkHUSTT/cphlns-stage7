@@ -71,6 +71,10 @@ pub fn par_sp_r(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) ->
         let mut best_single: Vec<(usize, f64, usize)> = Vec::new();
         let mut pos_counts = vec![0usize; state.requests.len()];
         for &i in &unassigned {
+            // A2: hết giờ thì dừng vòng tái thiết hiện tại; lời giải vẫn khả thi (chỉ chứa các ứng viên đã chèn trọn vẹn).
+            if crate::deadline::expired("par") {
+                return admitted;
+            }
             let positions = feasible_positions(state, i);
             let value = state.requests[i].value;
             pos_counts[i] = positions.len();
@@ -85,6 +89,9 @@ pub fn par_sp_r(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) ->
         // Dòng 5–14: ứng viên cặp, chỉ từ đơn neo và `K` đối tác gần nhất của nó; đánh giá chính xác, không xấp xỉ.
         let anchors = build_anchor_set(state, &best_single, params.n_anc);
         for (i, j) in build_restricted_pairs(state, rel, &anchors, params.k_related) {
+            if crate::deadline::expired("par") {
+                return admitted;
+            }
             let value = state.requests[i].value + state.requests[j].value;
             for plan in joint_positions(state, i, j) {
                 candidates.push(Candidate { marginal_profit: value - plan.delta_cost, group: Group::Pair(i, j, plan) });
@@ -137,6 +144,9 @@ pub fn best_single_admission(state: &VRPState, params: &AlgoParams, skip: &HashS
     let mut candidates = Vec::new();
     let mut pos_counts = vec![0usize; state.requests.len()];
     for &i in &unassigned {
+        if crate::deadline::expired("jcar") {
+            return None;
+        }
         let positions = feasible_positions(state, i);
         pos_counts[i] = positions.len();
         let value = state.requests[i].value;

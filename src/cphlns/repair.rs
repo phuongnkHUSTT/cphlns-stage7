@@ -23,6 +23,8 @@ pub enum RepairOutcome {
     Complete,
     /// Một cam kết không còn vị trí khả thi nào; bỏ ứng viên này.
     Failed,
+    /// A2: hết giờ giữa chừng; lời giải còn dở dang, bỏ ứng viên này.
+    TimedOut,
 }
 
 /// Luật chọn thứ tự chèn: `R1`, `R2`, `R3` theo đúng thứ tự con trỏ `r = 1, 2, 3` trong `solve_epoch`.
@@ -57,6 +59,9 @@ pub fn repair(state: &mut VRPState, rng: &mut Rng, rule: RepairRule) -> RepairOu
         }
         let mut candidates = Vec::with_capacity(pending.len());
         for req_id in pending {
+            if crate::deadline::expired("repair") {
+                return RepairOutcome::TimedOut;
+            }
             let mut positions = feasible_positions(state, req_id);
             if positions.is_empty() {
                 return RepairOutcome::Failed;

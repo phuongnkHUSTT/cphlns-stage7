@@ -73,6 +73,8 @@ pub struct EpochRecord {
     pub iterations: usize,
     pub stop_reason: crate::cphlns::StopReason,
     pub seconds: f64,
+    /// A2: thành phần đang chạy khi hết giờ (Fixed-Time), nếu có.
+    pub timeout_in: Option<&'static str>,
     pub improvements: usize,
     pub last_improvement_iter: usize,
     pub candidates: usize,
@@ -392,6 +394,7 @@ impl Simulator {
             iterations: s.iterations,
             stop_reason: s.stop_reason,
             seconds: s.seconds,
+            timeout_in: s.timeout_in,
             improvements: s.improvements,
             last_improvement_iter: s.last_improvement_iter,
             candidates: s.candidates,

@@ -56,6 +56,8 @@ pub struct EpochStats {
     pub last_improvement_iter: usize,
     /// Thời gian thực của cả lần họp (khởi tạo + tìm kiếm), giây (chỉ có nghĩa cho một epoch).
     pub seconds: f64,
+    /// A2: thành phần đang chạy khi hết giờ (chỉ ở chế độ Fixed-Time; chỉ có nghĩa cho một epoch).
+    pub timeout_in: Option<&'static str>,
     /// Số vòng lặp của vòng `while` trong `solve_epoch`.
     pub iterations: usize,
     /// Số lần gọi JCAR (thành công hay không).
@@ -87,6 +89,7 @@ impl EpochStats {
         self.stop_reason = o.stop_reason;
         self.last_improvement_iter = o.last_improvement_iter;
         self.seconds += o.seconds;
+        self.timeout_in = o.timeout_in;
         self.iterations += o.iterations;
         self.jcar_invocations += o.jcar_invocations;
         self.improvements += o.improvements;
@@ -179,6 +182,8 @@ impl RequestLevelSet {
 /// không dùng `profit()`, vì `θ_0` được định nghĩa trên thang `P_h`.
 pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: u32) -> (VRPState, EpochStats) {
     let started = Instant::now();
+    // A2: hạn chót cho mọi thành phần của lần họp này (kể cả PAR khởi tạo); vô hạn ở chế độ Fixed-Iteration.
+    let _deadline = crate::deadline::start(started, params.epoch_time_limit);
     let mut rng = Rng::new(seed);
     let mut stats = EpochStats::default();
     // Danh sách láng giềng theo `ρ_ij`, dựng một lần cho cả epoch (D2, PAR-SP-R, JCAR dùng chung).
@@ -198,6 +203,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     if matches!(method, Method::GreedyPar | Method::GreedyParLs) {
         stats.stop_reason = StopReason::Greedy;
         stats.seconds = started.elapsed().as_secs_f64();
+        stats.timeout_in = crate::deadline::tripped();
         return (best, stats);
     }
     let mut stop_reason: Option<StopReason> = None;
@@ -338,6 +344,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     }
     stats.stop_reason = stop_reason.unwrap_or(if stats.iterations >= params.max_iterations { StopReason::Iterations } else { StopReason::Time });
     stats.seconds = started.elapsed().as_secs_f64();
+    stats.timeout_in = crate::deadline::tripped().or(if stats.stop_reason == StopReason::Time { Some("loop") } else { None });
     (best, stats)
 }
 
@@ -421,6 +428,17 @@ mod tests {
         let (_, stats) = solve_epoch(&instance(10, 2), &p, Method::Standard, 5);
         assert!(stats.iterations > 0);
         assert_eq!(stats.jcar_invocations, 0);
+    }
+
+    /// A2: hết giờ ngay từ đầu (ngân sách 0 giây), mọi phương pháp vẫn trả lời giải hoàn chỉnh, khả thi, phủ đủ cam kết.
+    #[test]
+    fn zero_time_budget_still_returns_a_complete_feasible_solution() {
+        for method in [Method::GreedyPar, Method::Standard, Method::Full] {
+            let p = AlgoParams { epoch_time_limit: 0.0, max_iterations: usize::MAX, ..quick_params() };
+            let (best, stats) = solve_epoch(&instance(10, 2), &p, method, 3);
+            assert!(best.is_complete() && best.has_unique_assignments() && best.validate_global());
+            assert!(stats.iterations <= 1);
+        }
     }
 
     #[test]

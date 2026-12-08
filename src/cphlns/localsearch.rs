@@ -101,6 +101,9 @@ fn movable_requests(state: &VRPState) -> Vec<usize> {
 pub fn local_improve(state: &mut VRPState, max_passes: usize) -> bool {
     let mut improved_any = false;
     for _ in 0..max_passes {
+        if crate::deadline::expired("local_search") {
+            break;
+        }
         let improved = relocate_pass(state) | swap_pass(state) | merge_pass(state);
         if !improved {
             break;
@@ -121,6 +124,10 @@ fn relocate_pass(state: &mut VRPState) -> bool {
     let mut probe = state.clone();
     let mut slots = locate_all(state);
     for req_id in movable_requests(state) {
+        // A2: dừng sau nước đi vừa áp dụng (lời giải luôn hoàn chỉnh giữa hai nước đi).
+        if crate::deadline::expired("local_search") {
+            break;
+        }
         let Some(slot) = slots[req_id] else { continue };
         let saving = removal_saving(state, req_id, &slot);
         probe.reuse_from(state);
@@ -162,6 +169,9 @@ fn swap_pass(state: &mut VRPState) -> bool {
     let mut slots = locate_all(state);
     let mut improved = false;
     for i in 0..movable.len() {
+        if crate::deadline::expired("local_search") {
+            break;
+        }
         for j in i + 1..movable.len() {
             let (a, b) = (movable[i], movable[j]);
             let (Some(sa), Some(sb)) = (slots[a], slots[b]) else { continue };
@@ -212,6 +222,9 @@ fn merge_pass(state: &mut VRPState) -> bool {
                 .filter(|&(k, t)| mergeable(&state.lane(v, k)[t]))
                 .collect();
             for x in 0..ops.len() {
+                if crate::deadline::expired("local_search") {
+                    return improved_any;
+                }
                 for y in x + 1..ops.len() {
                     for (keep, drop) in [(ops[x], ops[y]), (ops[y], ops[x])] {
                         if try_merge(state, v, keep, drop) {

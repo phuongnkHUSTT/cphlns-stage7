@@ -101,6 +101,10 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
     let mut checkpoints: Vec<(VRPState, usize)> = Vec::new();
     let mut veto: (HashSet<usize>, Vec<usize>) = (HashSet::new(), Vec::new());
     loop {
+        // A2: hết giờ thì huỷ lần gọi JCAR này.
+        if crate::deadline::expired("jcar") {
+            return None;
+        }
         let pending = work.unassigned_committed();
         if pending.is_empty() {
             break;
