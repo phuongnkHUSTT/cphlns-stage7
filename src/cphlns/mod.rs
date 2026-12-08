@@ -32,9 +32,30 @@ const LOCAL_SEARCH_PASSES: usize = 3;
 // Thống kê và phương pháp: bộ đếm của một epoch và ba cấu hình của Bảng 4
 // -----------------------------------------------------------------------------
 
+/// Lý do một lần họp kết thúc tìm kiếm (A8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// Greedy-PAR: chỉ khởi tạo, không tìm kiếm.
+    #[default]
+    Greedy,
+    /// Đủ ngân sách số vòng lặp tối đa.
+    Iterations,
+    /// Hết ngân sách thời gian.
+    Time,
+    /// `q̂(S) = 0`: không còn yêu cầu nào gỡ được, không phá huỷ nào áp dụng được.
+    NoDestroy,
+}
+
 /// Thống kê tìm kiếm của một epoch; bộ mô phỏng cộng dồn qua cả chân trời (thành các cột CSV).
 #[derive(Debug, Clone, Default)]
 pub struct EpochStats {
+    /// Lý do kết thúc (chỉ có nghĩa cho một epoch; `add` giữ giá trị cuối).
+    pub stop_reason: StopReason,
+    /// Vòng lặp (đếm từ 1) của lần cải thiện `S^best` cuối cùng; 0 nếu không cải thiện (chỉ có nghĩa cho một epoch).
+    pub last_improvement_iter: usize,
+    /// Thời gian thực của cả lần họp (khởi tạo + tìm kiếm), giây (chỉ có nghĩa cho một epoch).
+    pub seconds: f64,
     /// Số vòng lặp của vòng `while` trong `solve_epoch`.
     pub iterations: usize,
     /// Số lần gọi JCAR (thành công hay không).
@@ -63,6 +84,9 @@ pub struct EpochStats {
 impl EpochStats {
     /// Cộng bộ đếm của thêm một epoch.
     pub fn add(&mut self, o: &EpochStats) {
+        self.stop_reason = o.stop_reason;
+        self.last_improvement_iter = o.last_improvement_iter;
+        self.seconds += o.seconds;
         self.iterations += o.iterations;
         self.jcar_invocations += o.jcar_invocations;
         self.improvements += o.improvements;
@@ -172,8 +196,11 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     stats.q_size = current.removable_requests().len();
     // Greedy-PAR (và biến thể Greedy-PAR+LS) dừng ngay sau khởi tạo.
     if matches!(method, Method::GreedyPar | Method::GreedyParLs) {
+        stats.stop_reason = StopReason::Greedy;
+        stats.seconds = started.elapsed().as_secs_f64();
         return (best, stats);
     }
+    let mut stop_reason: Option<StopReason> = None;
 
     // Dòng 2: `B ← {1, 2}`, `d ∼ Unif(B)`, `(r, n_stall, θ) ← (1, 0, θ_0)`.
     let mut theta = AlgoParams::initial_temperature(best.incremental_profit(cont_cost));
@@ -218,6 +245,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             // Dòng 12: `q̂(S) = ⌈γ·|Q(S)|⌉`; bằng 0 thì không phá huỷ được gì, dừng epoch.
             let target = destroy::removal_target(&current, params.gamma);
             if target == 0 {
+                stop_reason = Some(StopReason::NoDestroy);
                 break;
             }
             // Dòng 13–15: `D3` không áp dụng được (không còn operation tương lai gỡ được) thì bắt đầu vòng mới.
@@ -261,6 +289,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
                 best.reuse_from(&work);
                 best_profit = cand_profit;
                 stats.improvements += 1;
+                stats.last_improvement_iter = stats.iterations;
                 new_best = true;
             }
             // Bộ đếm JCAR (chỉ đọc `current` và `work`, trước khi hoán đổi).
@@ -307,6 +336,8 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
         // Dòng 43: hạ nhiệt sau mỗi vòng lặp.
         theta *= params.alpha;
     }
+    stats.stop_reason = stop_reason.unwrap_or(if stats.iterations >= params.max_iterations { StopReason::Iterations } else { StopReason::Time });
+    stats.seconds = started.elapsed().as_secs_f64();
     (best, stats)
 }
 

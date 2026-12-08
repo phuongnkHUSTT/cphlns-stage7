@@ -25,8 +25,10 @@ pub enum Admission {
     Single,
     /// Một nửa của cặp PAR-SP-R mà ít nhất một đơn có `ΔP^S ≥ 0` khi đi riêng.
     Pair,
-    /// Một nửa của cặp PAR-SP-R mà cả hai đơn đều có `ΔP^S < 0` khi đi riêng (kể cả không có vị trí đơn lẻ khả thi).
+    /// Một nửa của cặp PAR-SP-R "cộng hưởng kinh tế": cả hai đơn đều chèn riêng khả thi nhưng `ΔP^S < 0`; ghép cặp thì có lãi.
     NegativePair,
+    /// Một nửa của cặp PAR-SP-R "mở khả thi": ít nhất một đơn không có vị trí chèn riêng khả thi, nhưng cặp khả thi và có lãi.
+    FeasibilityPair,
 }
 
 /// Lời giải `S = (E_h, R)` kèm tham số instance.

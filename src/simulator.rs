@@ -46,11 +46,40 @@ pub struct SimulatorStats {
     /// Đơn được nhận mà lần chèn gần nhất là một nửa của cặp PAR-SP-R; `pair_neg_accepted` là phần trong đó cả hai đơn đều lỗ khi
     /// đi riêng (`Admission::NegativePair`). Đếm theo đơn, không theo cặp.
     pub pair_accepted: usize,
+    /// Cách đếm cũ (v1.0): cộng hưởng kinh tế + mở khả thi.
     pub pair_neg_accepted: usize,
+    /// Đơn nhận qua cặp "cộng hưởng kinh tế" (cả hai chèn riêng khả thi nhưng lỗ).
+    pub pair_econ_accepted: usize,
+    /// Đơn nhận qua cặp "mở khả thi" (ít nhất một đơn không có vị trí chèn riêng khả thi).
+    pub pair_feas_accepted: usize,
+    /// Bản ghi từng lần họp (A8).
+    pub epoch_log: Vec<EpochRecord>,
     /// `Σ (t_h − t_i^rel)` trên mọi đơn đã quyết định: độ trễ quyết định do lưới `t_h = hT/H`.
     pub decision_delay_sum: f64,
     /// Số đơn được nhận theo tam phân vị khoảng cách tới kho `d(0, i)` (gần / giữa / xa; xếp hạng trong instance).
     pub accepted_by_tertile: [usize; 3],
+}
+
+/// Bản ghi một lần họp (A8): cỡ bài toán con, ngân sách đã dùng, lý do dừng và quyết định nhận/từ chối.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EpochRecord {
+    pub t: f64,
+    /// Số đơn mới cần quyết định ở lần họp này.
+    pub n_new: usize,
+    /// Số cam kết linh hoạt (Flexible) đầu lần họp.
+    pub n_flex: usize,
+    /// `|Q(S)|` sau khởi tạo.
+    pub q_size: usize,
+    pub iterations: usize,
+    pub stop_reason: crate::cphlns::StopReason,
+    pub seconds: f64,
+    pub improvements: usize,
+    pub last_improvement_iter: usize,
+    pub candidates: usize,
+    pub jcar_invocations: usize,
+    pub jcar_success: usize,
+    pub accepted: Vec<usize>,
+    pub rejected: Vec<usize>,
 }
 
 /// Một lần chạy trọn chân trời của một instance với một phương pháp, một bộ tham số và một seed.
@@ -68,6 +97,29 @@ pub struct Simulator {
     tertile: Vec<usize>,
     /// `Δ` đọc từ tệp instance (giây), nếu có.
     file_delta: Option<f64>,
+    /// Khi `Some`, ghi lại kế hoạch (mọi làn xe) sau mỗi lần họp để xuất lời giải cho bộ kiểm tra độc lập (A6).
+    pub plan_log: Option<Vec<serde_json::Value>>,
+}
+
+/// Mọi làn xe của một lời giải dưới dạng JSON (nút `0` là kho, nút `i + 1` là yêu cầu `i`).
+pub fn lanes_json(state: &VRPState) -> serde_json::Value {
+    let lanes: Vec<serde_json::Value> = state
+        .vehicles()
+        .map(|(v, idx, trips)| {
+            let ts: Vec<serde_json::Value> = trips
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "start_node": t.start_node, "stops": t.stops, "returns_to_depot": t.returns_to_depot,
+                        "depart": t.depart_time, "arrivals": t.arrival_times, "service_starts": t.service_times,
+                        "return": t.return_time, "dist": t.total_dist
+                    })
+                })
+                .collect();
+            serde_json::json!({"mode": match v { VehicleType::Truck => "truck", VehicleType::Drone => "drone" }, "index": idx, "trips": ts})
+        })
+        .collect();
+    serde_json::Value::Array(lanes)
 }
 
 /// Lưới quyết định theo `Δ`: `0, Δ, 2Δ, …` và luôn kết thúc đúng một lần tại `T`
@@ -101,7 +153,7 @@ impl Simulator {
         state.unserved.clear();
         state.class.iter_mut().for_each(|c| *c = RequestClass::Unrevealed);
         let tertile = Self::distance_tertiles(&state);
-        Self { state, method, params, seed, label: String::new(), stats: SimulatorStats::default(), tertile, file_delta: data.decision_interval }
+        Self { state, method, params, seed, label: String::new(), stats: SimulatorStats::default(), tertile, file_delta: data.decision_interval, plan_log: None }
     }
 
     /// Tam phân vị của `d(0, i)`: xếp hạng `k` (tăng dần, hoà thì mã nhỏ trước) thuộc nhóm `⌊3k/n⌋`.
@@ -316,6 +368,7 @@ impl Simulator {
             })
             .collect();
 
+        let n_flex = self.state.class.iter().filter(|c| **c == RequestClass::Flexible).count();
         // Bước 5: CP-HLNS trong epoch (Algorithm 5), seed riêng cho epoch suy ra từ seed gốc.
         let seed = self.seed.wrapping_add(self.stats.epochs as u32).wrapping_mul(2_654_435_761);
         let (best, s) = cphlns::solve_epoch(&self.state, &self.params, self.method, seed);
@@ -326,13 +379,37 @@ impl Simulator {
         let (accepted, rejected) = self.state.finalize_admissions();
         self.stats.accepted += accepted;
         self.stats.rejected += rejected;
+        let (acc_ids, rej_ids): (Vec<usize>, Vec<usize>) =
+            new_requests.iter().map(|&(i, _)| i).partition(|&i| self.state.class[i] != RequestClass::Rejected);
+        if let Some(log) = self.plan_log.as_mut() {
+            log.push(serde_json::json!({"t": self.state.current_time, "lanes": lanes_json(&self.state)}));
+        }
+        self.stats.epoch_log.push(EpochRecord {
+            t: self.state.current_time,
+            n_new: new_requests.len(),
+            n_flex,
+            q_size: s.q_size,
+            iterations: s.iterations,
+            stop_reason: s.stop_reason,
+            seconds: s.seconds,
+            improvements: s.improvements,
+            last_improvement_iter: s.last_improvement_iter,
+            candidates: s.candidates,
+            jcar_invocations: s.jcar_invocations,
+            jcar_success: s.jcar_success,
+            accepted: acc_ids,
+            rejected: rej_ids,
+        });
         for (i, class) in new_requests {
             if self.state.class[i] == RequestClass::Rejected {
                 *[&mut self.stats.rej_infeasible, &mut self.stats.rej_unprofitable, &mut self.stats.rej_capacity][class as usize] += 1;
             } else {
                 self.stats.accepted_by_tertile[self.tertile[i]] += 1;
                 self.stats.pair_accepted += usize::from(self.state.admission[i] != Admission::Single);
-                self.stats.pair_neg_accepted += usize::from(self.state.admission[i] == Admission::NegativePair);
+                let adm = self.state.admission[i];
+                self.stats.pair_neg_accepted += usize::from(matches!(adm, Admission::NegativePair | Admission::FeasibilityPair));
+                self.stats.pair_econ_accepted += usize::from(adm == Admission::NegativePair);
+                self.stats.pair_feas_accepted += usize::from(adm == Admission::FeasibilityPair);
             }
         }
     }

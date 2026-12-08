@@ -1,3 +1,4 @@
+#![recursion_limit = "512"]
 // Created by Nguyễn Tùng Dương on 24/05/2026.
 //! Điểm vào của chương trình. Ba chế độ dòng lệnh:
 //!   `--solve <tệp>`                      giải một instance bằng ba phương pháp, in lợi nhuận và lộ trình từng xe
@@ -181,6 +182,107 @@ fn fingerprint(path: &str, args: &Args) -> Result<(), String> {
 }
 
 // -----------------------------------------------------------------------------
+// --run: một lần chạy cho bộ chạy kịch bản (A8); in một dòng JSON số đo và (tuỳ chọn) xuất lời giải cho bộ kiểm tra (A6)
+// -----------------------------------------------------------------------------
+
+/// Một lần chạy `(instance, phương pháp, seed, tham số)`. Khoá: `method=greedy|std|full`, `seed=`, `iters=` (ngân sách số vòng
+/// tối đa mỗi lần họp; mặc định không giới hạn), `time=` (giây mỗi lần họp; mặc định không giới hạn), `delta=` (ghi đè `Δ`),
+/// `epochs=` (lưới cũ H, chỉ dùng khi không có `Δ`), `gamma= njcar= nanc= k=`, `out=` (tệp JSON lời giải).
+/// Phải đặt ít nhất một trong `iters=`, `time=`.
+fn run_single(path: &str, args: &Args) -> Result<(), String> {
+    let loaded = convert::load_input_full(path)?;
+    let data = &loaded.data;
+    let method = match args.str("method").unwrap_or("full") {
+        "greedy" => Method::GreedyPar,
+        "std" => Method::Standard,
+        "full" => Method::Full,
+        other => return Err(format!("method không hợp lệ: {}", other)),
+    };
+    let base = config::AlgoParams::calibrated();
+    let iters = args.str("iters").map(|v| v.parse::<usize>().map_err(|_| format!("iters không hợp lệ: {}", v))).transpose()?;
+    let time = args.str("time").map(|v| v.parse::<f64>().map_err(|_| format!("time không hợp lệ: {}", v))).transpose()?;
+    if iters.is_none() && time.is_none() && method != Method::GreedyPar {
+        return Err("cần đặt ngân sách: iters= (Fixed-Iteration) hoặc time= (Fixed-Time)".into());
+    }
+    let delta = args.str("delta").map(|v| v.parse::<f64>().map_err(|_| format!("delta không hợp lệ: {}", v))).transpose()?;
+    if let Some(d) = delta {
+        if !(d.is_finite() && d > 0.0) {
+            return Err(format!("delta phải dương: {}", d));
+        }
+    }
+    let params = config::AlgoParams {
+        gamma: args.f64("gamma", base.gamma),
+        n_jcar: args.usize("njcar", base.n_jcar),
+        n_anc: args.usize("nanc", base.n_anc),
+        k_related: args.usize("k", base.k_related),
+        epochs: args.usize("epochs", base.epochs),
+        max_iterations: iters.unwrap_or(usize::MAX),
+        epoch_time_limit: time.unwrap_or(f64::INFINITY),
+        delta_override: delta,
+        ..base
+    };
+    let seed = args.usize("seed", 42) as u32;
+    let out = args.str("out");
+    let started = std::time::Instant::now();
+    let mut sim = simulator::Simulator::new(data, method, params, seed);
+    if out.is_some() {
+        sim.plan_log = Some(Vec::new());
+    }
+    sim.run();
+    let wall = started.elapsed().as_secs_f64();
+    let st = &sim.state;
+    let p = st.profit();
+    let stats = &sim.stats;
+    let secs: Vec<f64> = stats.epoch_log.iter().map(|e| e.seconds).collect();
+    let mut sorted = secs.clone();
+    sorted.sort_by(f64::total_cmp);
+    let pct = |q: f64| if sorted.is_empty() { 0.0 } else { sorted[((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1] };
+    let count_reason = |r: cphlns::StopReason| stats.epoch_log.iter().filter(|e| e.stop_reason == r).count();
+    let over = time.map(|lim| secs.iter().map(|&s| (s - lim).max(0.0)).collect::<Vec<f64>>()).unwrap_or_default();
+    let classes: Vec<String> = st.class.iter().map(|c| format!("{:?}", c)).collect();
+    let summary = serde_json::json!({
+        "status": "ok",
+        "instance": path, "method": method.label(), "seed": seed,
+        "budget_mode": if time.is_some() { "fixed_time" } else if iters.is_some() { "fixed_iteration" } else { "none" },
+        "max_iterations": iters, "time_limit": time,
+        "delta": sim.effective_delta(), "epochs_legacy_h": if sim.effective_delta().is_none() { Some(params.epochs) } else { None },
+        "max_wait": data.effective_max_wait(), "trucks": data.truck_num, "drones": data.drone_num,
+        "gamma": params.gamma, "n_jcar": params.n_jcar, "n_anc": params.n_anc, "k": params.k_related,
+        "profit": p.net(), "value": p.value, "cost": p.cost,
+        "accepted": stats.accepted, "rejected": stats.rejected,
+        "epochs": stats.epochs, "iterations": stats.search.iterations,
+        "improvements": stats.search.improvements, "candidates": stats.search.candidates,
+        "jcar": stats.search.jcar_invocations, "jcar_success": stats.search.jcar_success, "jcar_accepted": stats.search.jcar_accepted,
+        "jcar_new_gain": stats.search.jcar_new_gain, "jcar_best": stats.search.jcar_best, "jcar_rollback": stats.search.jcar_rollback,
+        "pair_accepted": stats.pair_accepted, "pair_neg_accepted": stats.pair_neg_accepted,
+        "pair_econ_accepted": stats.pair_econ_accepted, "pair_feas_accepted": stats.pair_feas_accepted,
+        "rej_infeasible": stats.rej_infeasible, "rej_unprofitable": stats.rej_unprofitable, "rej_capacity": stats.rej_capacity,
+        "commitment_violations": stats.commitment_violations, "continuation_repairs": stats.continuation_repairs, "split_failures": stats.split_failures,
+        "stop_iterations": count_reason(cphlns::StopReason::Iterations), "stop_time": count_reason(cphlns::StopReason::Time),
+        "stop_no_destroy": count_reason(cphlns::StopReason::NoDestroy), "stop_greedy": count_reason(cphlns::StopReason::Greedy),
+        "epoch_sec_mean": if secs.is_empty() { 0.0 } else { secs.iter().sum::<f64>() / secs.len() as f64 },
+        "epoch_sec_p95": pct(0.95), "epoch_sec_max": sorted.last().copied().unwrap_or(0.0),
+        "overrun_mean": if over.is_empty() { 0.0 } else { over.iter().sum::<f64>() / over.len() as f64 },
+        "overrun_max": over.iter().copied().fold(0.0, f64::max), "overrun_epochs": over.iter().filter(|&&x| x > 0.0).count(),
+        "wall_time": wall,
+    });
+    if let Some(out) = out {
+        let solution = serde_json::json!({
+            "format": "cphlns-solution-1",
+            "summary": summary,
+            "source_ids": loaded.source_ids,
+            "decision_times": sim.decision_times(),
+            "epochs": stats.epoch_log,
+            "plans": sim.plan_log,
+            "final": {"classes": classes, "lanes": simulator::lanes_json(st)},
+        });
+        std::fs::write(out, serde_json::to_string(&solution).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {}", out, e))?;
+    }
+    println!("{}", summary);
+    Ok(())
+}
+
+// -----------------------------------------------------------------------------
 // main: chọn chế độ theo tham số đầu tiên
 // -----------------------------------------------------------------------------
 
@@ -192,6 +294,10 @@ fn main() {
     }
     let args = Args(argv[2..].to_vec());
     let result = match argv[1].as_str() {
+        "--run" => match argv.get(2) {
+            Some(path) => run_single(path, &args),
+            None => fail("cần đường dẫn tệp instance"),
+        },
         "--fingerprint" => match argv.get(2) {
             Some(path) => fingerprint(path, &args),
             None => fail("cần đường dẫn tệp instance"),

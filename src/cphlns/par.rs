@@ -100,12 +100,20 @@ pub fn par_sp_r(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) ->
                 break None;
             }
             if chosen.group.apply(state) {
-                // Bộ đếm REV-3 (không đổi lựa chọn): ghi cách đơn được nhận; cặp "âm" khi cả hai đơn đều lỗ nếu đi riêng.
-                let single_negative = |i: usize| best_single.iter().find(|t| t.0 == i).is_none_or(|t| t.1 < 0.0);
+                // Bộ đếm (không đổi lựa chọn): ghi cách đơn được nhận. Cặp "mở khả thi" khi ít nhất một đơn không có vị trí chèn riêng
+                // khả thi; cặp "cộng hưởng kinh tế" khi cả hai chèn riêng khả thi nhưng đều lỗ; còn lại là cặp thường.
+                let single_best = |i: usize| best_single.iter().find(|t| t.0 == i).map_or(f64::NEG_INFINITY, |t| t.1);
                 match &chosen.group {
                     Group::Single(i, _) => state.admission[*i] = Admission::Single,
                     Group::Pair(i, j, _) => {
-                        let tag = if single_negative(*i) && single_negative(*j) { Admission::NegativePair } else { Admission::Pair };
+                        let (bi, bj) = (single_best(*i), single_best(*j));
+                        let tag = if bi == f64::NEG_INFINITY || bj == f64::NEG_INFINITY {
+                            Admission::FeasibilityPair
+                        } else if bi < 0.0 && bj < 0.0 {
+                            Admission::NegativePair
+                        } else {
+                            Admission::Pair
+                        };
                         (state.admission[*i], state.admission[*j]) = (tag, tag);
                     }
                 }
