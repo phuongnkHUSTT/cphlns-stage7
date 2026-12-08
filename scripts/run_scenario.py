@@ -79,9 +79,11 @@ def cpu_model():
 def load_scenario(path):
     with open(path, "rb") as f:
         sc = tomllib.load(f)
-    for key in ("name", "budget_mode", "methods", "seeds", "instances"):
+    for key in ("name", "budget_mode", "methods", "seeds"):
         if key not in sc:
             die(f"kịch bản thiếu khoá `{key}`")
+    if not sc.get("instances"):
+        die("kịch bản chưa ghim instance nào (python3 scripts/pin_instances.py <thư mục> >> <kịch bản>)")
     if sc["budget_mode"] not in ("fixed_iteration", "fixed_time"):
         die("budget_mode phải là fixed_iteration hoặc fixed_time")
     if sc["budget_mode"] == "fixed_iteration" and "max_iterations" not in sc:
@@ -98,9 +100,14 @@ def load_scenario(path):
             die("mỗi [[configs]] cần `label`")
     sc["_configs"] = [{"label": c["label"], **base, **{k: v for k, v in c.items() if k != "label"}} for c in configs]
     for c in sc["_configs"]:
-        for k in c:
-            if k != "label" and k not in PARAM_KEYS:
+        for k, v in c.items():
+            if k == "label":
+                continue
+            if k not in PARAM_KEYS:
                 die(f"tham số không hợp lệ `{k}` (cho phép: {', '.join(PARAM_KEYS)})")
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                die(f"cấu hình {c['label']}: tham số `{k}` chưa được điền số ({v!r})")
+
     return sc
 
 

@@ -1,0 +1,16 @@
+# Bảng 4: Greedy-PAR, Std, Full (Fixed-Iteration).
+name = "table4_methods"
+description = "Bảng 4: Greedy-PAR, Std, Full (Fixed-Iteration)"
+budget_mode = "fixed_iteration"
+max_iterations = 1000
+methods = ["greedy", "std", "full"]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+keep_solutions = false
+
+[params]
+gamma = "ĐIỀN SAU BẢNG 1"
+n_jcar = "ĐIỀN SAU BẢNG 1"
+n_anc = "ĐIỀN SAU BẢNG 2"
+k = "ĐIỀN SAU BẢNG 2"
+
+# CHƯA GHIM benchmark: python3 scripts/pin_instances.py <thư mục benchmark> >> scenarios/table4_methods.toml

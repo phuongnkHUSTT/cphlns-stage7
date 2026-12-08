@@ -1,0 +1,120 @@
+# Bảng 1 (Experiment.pdf): MeanRPD theo γ × n_JCAR; n_anc = 8, K = 4 cố định; Full CP-HLNS; 10 lần chạy mỗi bộ.
+# Lưới γ mở rộng tới 0,35 như ở v1.0. Không còn Bảng 3 (α) vì nhiệt SA giảm theo tiến độ ngân sách (A1).
+name = "table1_gamma_njcar"
+description = "Bảng 1: γ × n_JCAR"
+budget_mode = "fixed_iteration"
+max_iterations = 1000
+methods = ["full"]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+keep_solutions = false
+
+[params]
+n_anc = 8
+k = 4
+
+[[configs]]
+label = "g0.05_j9"
+gamma = 0.05
+n_jcar = 9
+
+[[configs]]
+label = "g0.05_j18"
+gamma = 0.05
+n_jcar = 18
+
+[[configs]]
+label = "g0.05_j27"
+gamma = 0.05
+n_jcar = 27
+
+[[configs]]
+label = "g0.10_j9"
+gamma = 0.1
+n_jcar = 9
+
+[[configs]]
+label = "g0.10_j18"
+gamma = 0.1
+n_jcar = 18
+
+[[configs]]
+label = "g0.10_j27"
+gamma = 0.1
+n_jcar = 27
+
+[[configs]]
+label = "g0.15_j9"
+gamma = 0.15
+n_jcar = 9
+
+[[configs]]
+label = "g0.15_j18"
+gamma = 0.15
+n_jcar = 18
+
+[[configs]]
+label = "g0.15_j27"
+gamma = 0.15
+n_jcar = 27
+
+[[configs]]
+label = "g0.20_j9"
+gamma = 0.2
+n_jcar = 9
+
+[[configs]]
+label = "g0.20_j18"
+gamma = 0.2
+n_jcar = 18
+
+[[configs]]
+label = "g0.20_j27"
+gamma = 0.2
+n_jcar = 27
+
+[[configs]]
+label = "g0.25_j9"
+gamma = 0.25
+n_jcar = 9
+
+[[configs]]
+label = "g0.25_j18"
+gamma = 0.25
+n_jcar = 18
+
+[[configs]]
+label = "g0.25_j27"
+gamma = 0.25
+n_jcar = 27
+
+[[configs]]
+label = "g0.30_j9"
+gamma = 0.3
+n_jcar = 9
+
+[[configs]]
+label = "g0.30_j18"
+gamma = 0.3
+n_jcar = 18
+
+[[configs]]
+label = "g0.30_j27"
+gamma = 0.3
+n_jcar = 27
+
+[[configs]]
+label = "g0.35_j9"
+gamma = 0.35
+n_jcar = 9
+
+[[configs]]
+label = "g0.35_j18"
+gamma = 0.35
+n_jcar = 18
+
+[[configs]]
+label = "g0.35_j27"
+gamma = 0.35
+n_jcar = 27
+
+# CHƯA GHIM bộ hiệu chỉnh: python3 scripts/pin_instances.py <thư mục bộ hiệu chỉnh> >> scenarios/table1_gamma_njcar.toml

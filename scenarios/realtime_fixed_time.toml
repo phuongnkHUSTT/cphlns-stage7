@@ -1,0 +1,16 @@
+# So sánh theo thời gian thực (Fixed-Time, mọi phương pháp cùng giới hạn, kể cả Greedy-PAR).
+name = "realtime_fixed_time"
+description = "So sánh theo thời gian thực (Fixed-Time, mọi phương pháp cùng giới hạn, kể cả Greedy-PAR)"
+budget_mode = "fixed_time"
+time_limit = 0.2
+methods = ["greedy", "std", "full"]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+keep_solutions = false
+
+[params]
+gamma = "ĐIỀN SAU BẢNG 1"
+n_jcar = "ĐIỀN SAU BẢNG 1"
+n_anc = "ĐIỀN SAU BẢNG 2"
+k = "ĐIỀN SAU BẢNG 2"
+
+# CHƯA GHIM benchmark: python3 scripts/pin_instances.py <thư mục benchmark> >> scenarios/realtime_fixed_time.toml

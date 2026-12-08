@@ -1,0 +1,74 @@
+# Bảng 2 (Experiment.pdf): MeanRPD theo n_anc × K; γ, n_JCAR lấy từ Bảng 1; Full CP-HLNS; 10 lần chạy mỗi bộ.
+name = "table2_nanc_k"
+description = "Bảng 2: n_anc × K"
+budget_mode = "fixed_iteration"
+max_iterations = 1000
+methods = ["full"]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+keep_solutions = false
+
+[params]
+gamma = "ĐIỀN SAU BẢNG 1"
+n_jcar = "ĐIỀN SAU BẢNG 1"
+
+[[configs]]
+label = "a4_k1"
+n_anc = 4
+k = 1
+
+[[configs]]
+label = "a4_k2"
+n_anc = 4
+k = 2
+
+[[configs]]
+label = "a4_k4"
+n_anc = 4
+k = 4
+
+[[configs]]
+label = "a4_k6"
+n_anc = 4
+k = 6
+
+[[configs]]
+label = "a8_k1"
+n_anc = 8
+k = 1
+
+[[configs]]
+label = "a8_k2"
+n_anc = 8
+k = 2
+
+[[configs]]
+label = "a8_k4"
+n_anc = 8
+k = 4
+
+[[configs]]
+label = "a8_k6"
+n_anc = 8
+k = 6
+
+[[configs]]
+label = "a12_k1"
+n_anc = 12
+k = 1
+
+[[configs]]
+label = "a12_k2"
+n_anc = 12
+k = 2
+
+[[configs]]
+label = "a12_k4"
+n_anc = 12
+k = 4
+
+[[configs]]
+label = "a12_k6"
+n_anc = 12
+k = 6
+
+# CHƯA GHIM bộ hiệu chỉnh: python3 scripts/pin_instances.py <thư mục bộ hiệu chỉnh> >> scenarios/table2_nanc_k.toml

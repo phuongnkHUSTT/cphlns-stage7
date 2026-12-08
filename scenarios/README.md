@@ -1,0 +1,55 @@
+# Kịch bản thực nghiệm (v1.1)
+
+Sinh viên **chỉ** chạy:
+
+```
+python3 scripts/run_scenario.py scenarios/<tên>.toml
+python3 scripts/make_report.py results/<tên>
+```
+
+rồi gửi nguyên thư mục `results/<tên>/` (CSV thô, lời giải, báo cáo của bộ kiểm tra, `report.md`, `manifest.json`).
+Không sửa mã, không sửa kịch bản, không tự tính thống kê. Bộ chạy từ chối chạy nếu mã nguồn có thay đổi chưa commit
+hoặc tệp instance sai checksum. Lần chạy nào lỗi (chạy hỏng, bộ kiểm tra báo vi phạm, bất biến vỡ) đều có dòng trong
+`results.csv` với `status` khác `ok`; khi đó kết quả **không** được dùng để công bố.
+
+## Định dạng tệp kịch bản
+
+```toml
+name = "pilot_v3_n1000"            # tên, cũng là thư mục kết quả mặc định results/<name>
+description = "..."
+budget_mode = "fixed_iteration"    # hoặc "fixed_time"
+max_iterations = 1000              # fixed_iteration: ngân sách số vòng lặp TỐI ĐA mỗi lần họp
+# time_limit = 0.2                 # fixed_time: giây mỗi lần họp (một lần chạy trên một lõi vật lý)
+methods = ["greedy", "std", "full"]
+seeds = [1, 2, 3]                  # seed của solver (khác seed sinh dữ liệu)
+# jobs = 2                         # số lần chạy song song; mặc định = số lõi vật lý
+# keep_solutions = true            # giữ tệp lời giải của lần chạy ok
+
+[params]                           # tham số chung; [[configs]] ghi đè từng cấu hình
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+# delta = 600                      # ghi đè Δ (giây) của tệp instance
+
+[[configs]]                        # tuỳ chọn: lưới cấu hình (Bảng 1, Bảng 2)
+label = "g0.10_j18"
+gamma = 0.10
+n_jcar = 18
+
+[[instances]]                      # sinh bằng: python3 scripts/pin_instances.py <thư mục hoặc tệp>
+path = "dataset/pilot_v3/R101.json"
+sha256 = "..."
+```
+
+## Các kịch bản có sẵn
+
+| Tệp | Mục đích | Cần điền trước khi giao |
+|---|---|---|
+| `pilot_v3_n1000.toml` | xác nhận N = 1 000 sau nhóm A trên 6 pilot V3 | ghim 6 tệp pilot V3 |
+| `table1_gamma_njcar.toml` | Bảng 1: γ × n_JCAR (Full, 10 seed) | ghim bộ hiệu chỉnh |
+| `table2_nanc_k.toml` | Bảng 2: n_anc × K (Full, 10 seed) | γ, n_JCAR chốt từ Bảng 1; ghim bộ hiệu chỉnh |
+| `table4_methods.toml` | Bảng 4: Greedy-PAR, Std, Full | tham số chốt từ Bảng 1–2; ghim benchmark |
+| `realtime_fixed_time.toml` | so sánh theo thời gian thực (Fixed-Time) | như Bảng 4 |
+
+Kịch bản thiếu instance hoặc còn tham số chưa điền số sẽ bị bộ chạy từ chối.
