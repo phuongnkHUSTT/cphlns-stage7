@@ -19,8 +19,31 @@ def run(inst_obj, sol_obj):
         ip, sp = os.path.join(d, "i.json"), os.path.join(d, "s.json")
         json.dump(inst_obj, open(ip, "w"))
         json.dump(sol_obj, open(sp, "w"))
-        rep, _ = cs.check(ip, sp)
+        try:
+            rep, _ = cs.check(ip, sp, legacy_h=LEGACY_H)
+        except (ValueError, KeyError, TypeError, IndexError) as ex:
+            return {f"read:{type(ex).__name__}"}
         return {e["constraint"] for e in rep.errors}
+
+
+LEGACY_H = 40
+
+
+def split_lane(lanes):
+    """Một làn xe tải có chuyến bị tách (mảnh không về kho theo sau là phần dư); trả (làn, chỉ số mảnh dư)."""
+    for lane in lanes:
+        if lane["mode"] != "truck":
+            continue
+        for j in range(1, len(lane["trips"])):
+            if not lane["trips"][j - 1]["returns_to_depot"] and lane["trips"][j]["start_node"] != 0 and lane["trips"][j]["stops"]:
+                return lane, j
+    return None, None
+
+
+def both(sol, fn):
+    """Áp cùng một thay đổi cho kế hoạch lần họp cuối và lời giải cuối (để hai bản vẫn trùng nhau)."""
+    fn(sol["final"]["lanes"])
+    fn(sol["plans"][-1]["lanes"])
 
 
 def first_trip(lanes, mode=None, min_stops=1):
@@ -33,7 +56,9 @@ def first_trip(lanes, mode=None, min_stops=1):
     return None, None
 
 
-def main(ipath, spath):
+def main(ipath, spath, legacy_h=40):
+    global LEGACY_H
+    LEGACY_H = legacy_h
     inst = json.load(open(ipath))
     sol = json.load(open(spath))
     generator = "fleets" in inst
@@ -79,6 +104,7 @@ def main(ipath, spath):
     _, t5 = first_trip(s5["final"]["lanes"], min_stops=1)
     t5["stops"].append(t5["stops"][0])
     t5["service_starts"].append(t5["service_starts"][-1] + 1e6)
+    t5["arrivals"].append(t5["service_starts"][-1])
     case("trùng đơn", "duplicate", inst, s5)
 
     # 5. Sai doanh thu: solver báo lợi nhuận cao hơn thực tế.
@@ -94,6 +120,7 @@ def main(ipath, spath):
         _, t7 = first_trip(s7["final"]["lanes"], min_stops=1)
         t7["stops"].append(rej)
         t7["service_starts"].append(1e9)
+        t7["arrivals"].append(1e9)
         case("phục vụ đơn bị từ chối", "admission", inst, s7)
 
     # 7. L^W: siết hạn giữ hàng xuống 1 giây.
@@ -147,6 +174,108 @@ def main(ipath, spath):
         t12["service_starts"][1] = t12["service_starts"][0]
         case("đi nhanh hơn tốc độ xe", "travel_time", inst, s12)
 
+    # 12. Mô phỏng dừng trước T: bỏ 3 lần họp cuối (cùng quyết định và kế hoạch của chúng); lời giải cuối = kế hoạch còn lại cuối.
+    s13 = copy.deepcopy(sol)
+    s13["epochs"] = s13["epochs"][:-3]
+    s13["plans"] = s13["plans"][:-3]
+    s13["final"]["lanes"] = copy.deepcopy(s13["plans"][-1]["lanes"])
+    case("dừng trước T", "decision_grid", inst, s13)
+    late = [i for e in sol["epochs"][-3:] for i in e["accepted"] + e["rejected"]]
+    if late:
+        case("dừng trước T: đơn chưa được quyết định", "decision", inst, s13)
+
+    # 13. Một xe tải vật lý khai báo thành hai làn cùng chỉ số (hai chuyến chạy song song), lưới quyết định vẫn đúng.
+    def dup_lane(lanes):
+        for lane in lanes:
+            if lane["mode"] == "truck":
+                phys = cs.physical_trips(lane)
+                if len(phys) >= 2:
+                    n_first = len(phys[0]["_pieces"])
+                    moved = lane["trips"][n_first:]
+                    lane["trips"] = lane["trips"][:n_first]
+                    lanes.append({"mode": "truck", "index": lane["index"], "trips": moved})
+                    return
+        # không xe tải nào có hai chuyến: khai báo lại nguyên một làn xe tải với cùng chỉ số
+        truck = next(lane for lane in lanes if lane["mode"] == "truck")
+        lanes.append(copy.deepcopy(truck))
+    s14 = copy.deepcopy(sol)
+    both(s14, dup_lane)
+    case("một xe khai báo hai lần", "fleet", inst, s14)
+
+    # 14. Chỉ số xe ngoài đội.
+    s15 = copy.deepcopy(sol)
+    both(s15, lambda lanes: lanes[0].__setitem__("index", 99))
+    case("chỉ số xe không hợp lệ", "fleet", inst, s15)
+
+    # 15. Giờ đến sai: lùi giờ đến điểm thứ hai của một chuyến (giờ phục vụ giữ nguyên).
+    def bad_arrival(lanes):
+        _, t = first_trip(lanes, min_stops=2)
+        t["arrivals"][1] -= 5.0
+    s16 = copy.deepcopy(sol)
+    both(s16, bad_arrival)
+    case("giờ đến khác giờ rời + d/v", "travel_time", inst, s16)
+
+    # 16. Phần dư của chuyến bị tách rời điểm tách trước khi phục vụ xong (dời cả giờ đến cho nhất quán).
+    lane17, j17 = split_lane(sol["final"]["lanes"])
+    if lane17 is not None:
+        def early_split(lanes):
+            ln, j = split_lane(lanes)
+            piece = ln["trips"][j]
+            piece["depart"] -= 50.0
+            piece["arrivals"] = [a - 50.0 for a in piece["arrivals"]]
+        s17 = copy.deepcopy(sol)
+        both(s17, early_split)
+        case("phần dư rời điểm tách quá sớm", "split_departure", inst, s17)
+
+    # 17. Giờ về kho của một chuyến đã chạy xong bị sửa ở lời giải cuối và kế hoạch cuối.
+    def late_return(lanes):
+        _, t = first_trip(lanes, min_stops=1)
+        t["return"] += 10.0
+    s18 = copy.deepcopy(sol)
+    both(s18, late_return)
+    case("sửa giờ về kho của chuyến đã khoá", "past_modified", inst, s18)
+
+    # 18. Lời giải cuối khác kế hoạch của lần họp cuối.
+    s19 = copy.deepcopy(sol)
+    s19["final"]["lanes"][0]["trips"][0]["dist"] = -1.0 if s19["final"]["lanes"][0]["trips"] else None
+    if s19["final"]["lanes"][0]["trips"]:
+        case("lời giải cuối khác kế hoạch cuối", "continuity", inst, s19)
+
+    # 19. Thiếu trường chi phí trong số đo solver báo.
+    s20 = copy.deepcopy(sol)
+    del s20["summary"]["cost"]
+    case("thiếu trường cost", "objective", inst, s20)
+
+    # 20. Ánh xạ ID gốc sai (đổi chỗ hai ID) và thiếu ánh xạ.
+    if generator:
+        s21 = copy.deepcopy(sol)
+        s21["source_ids"][0], s21["source_ids"][1] = s21["source_ids"][1], s21["source_ids"][0]
+        case("source_ids sai", "mapping", inst, s21)
+        s22 = copy.deepcopy(sol)
+        s22["source_ids"] = None
+        case("thiếu source_ids", "mapping", inst, s22)
+
+    # 21. Kế hoạch lần họp kế tiếp (không phải lời giải cuối) sửa phần đã khoá của lần họp trước.
+    s23 = copy.deepcopy(sol)
+    times = [e["t"] for e in s23["epochs"]]
+    hit = False
+    for h in range(len(times) - 2):
+        nxt = s23["plans"][h + 1]["lanes"]
+        for lane in nxt:
+            if lane["mode"] != "truck":
+                continue
+            for t in lane["trips"]:
+                if t["start_node"] == 0 and t["depart"] < times[h + 1] and len(t["stops"]) >= 1 and t["service_starts"][0] < times[h + 1]:
+                    t["service_starts"][0] += 1.0
+                    hit = True
+                    break
+            if hit:
+                break
+        if hit:
+            break
+    if hit:
+        case("kế hoạch kế tiếp sửa phần đã khoá", "past_modified", inst, s23)
+
     width = max(len(r[0]) for r in results)
     bad = 0
     for name, expect, got, ok in results:
@@ -157,4 +286,4 @@ def main(ipath, spath):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 40))

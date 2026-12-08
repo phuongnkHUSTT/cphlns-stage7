@@ -5,20 +5,29 @@
 Tự tính lại mọi thứ từ toạ độ, tốc độ và mốc giờ được ghi; không dùng lại bất kỳ hàm hay giá trị đệm nào của solver.
 
 Kiểm tra:
+  * lưới quyết định: tự dựng lưới kỳ vọng 0, Δ, 2Δ, ..., T (luôn có T) và đối chiếu với các lần họp được xuất ra;
+  * phương tiện: mỗi (loại, chỉ số) hợp lệ và xuất hiện đúng một lần trong mỗi kế hoạch;
   * lịch từng chuyến vật lý (ghép phần đã thực thi với phần dư của xe tải đang chạy): thời gian di chuyển d/v,
     giờ bắt đầu phục vụ >= giờ đến và >= e_i, <= l_i, giờ về kho, sức chứa, quyền phục vụ bằng drone,
     endurance L^D, hạn giữ hàng L^W (từ lúc phục vụ xong đến lúc về kho), turnaround giữa hai chuyến, kết thúc trước T;
   * mỗi đơn được quyết định đúng một lần, ở lần họp đầu tiên sau khi xuất hiện; đơn nhận được phục vụ đúng một lần,
     không sớm hơn lúc được quyết định; đơn từ chối hoặc chưa xuất hiện không được phục vụ;
   * kế hoạch của mỗi lần họp phủ đúng tập đơn đã nhận và tự nó khả thi;
-  * không sửa quá khứ: phần kế hoạch đã thực thi (hoặc bị khoá) trước lần họp kế tiếp phải giữ nguyên trong lời giải cuối.
+  * giờ đến từng điểm = giờ rời điểm trước + d/v; giờ rời phần dư của chuyến bị tách >= giờ phục vụ xong tại điểm tách;
+    giờ về kho = giờ rời điểm cuối + d/v;
+  * không sửa quá khứ: phần kế hoạch đã thực thi (hoặc bị khoá) trước lần họp kế tiếp phải giữ nguyên (điểm dừng, giờ khởi
+    hành, giờ đến, giờ phục vụ; giờ về kho nếu cả chuyến đã khoá) ở kế hoạch lần họp kế tiếp và ở lời giải cuối;
+    lời giải cuối phải trùng kế hoạch của lần họp cuối;
     Phạm vi khoá: drone đã cất cánh giữ nguyên cả chuyến; xe tải đang chạy giữ nguyên các điểm dừng đến hết điểm v
     (điểm đầu tiên chưa phục vụ xong, kể cả việc phục vụ tại v);
-  * doanh thu, chi phí, lợi nhuận tính lại khớp với số solver báo.
+  * doanh thu, chi phí, lợi nhuận tính lại khớp với số solver báo (bắt buộc có đủ ba trường);
+  * ánh xạ chỉ số nội bộ -> ID gốc (source_ids) khớp thứ tự yêu cầu trong tệp instance.
 
 Quy ước: thời gian di chuyển = khoảng cách Euclid / tốc độ (số thực), chi phí = hệ số chi phí x khoảng cách Euclid.
 
-Dùng:  python3 check_solution.py <instance.json> <solution.json> [--json report.json]
+Dùng:  python3 check_solution.py <instance.json> <solution.json> [--json report.json] [--delta GIÂY] [--legacy-h H]
+  --delta     Δ đã ghi đè bằng dòng lệnh khi chạy solver (mặc định: Δ của tệp instance)
+  --legacy-h  số khoảng H của lưới cũ t_h = hT/H, chỉ dùng khi tệp instance không có Δ (mặc định 40)
 Mã thoát 0 nếu không có lỗi, 1 nếu có lỗi, 2 nếu không đọc được đầu vào.
 """
 import json
@@ -72,6 +81,8 @@ class Instance:
             }
         self.T = raw["horizon_s"]
         self.LW = raw.get("pickup_to_depot_limit_s", LEGACY_DEFAULTS["max_wait"])
+        self.delta = raw.get("decision_interval_s")
+        self.generator = True
 
     def _from_legacy(self, raw):
         rows = raw["requests"]
@@ -95,6 +106,8 @@ class Instance:
         }
         self.T = raw["close"] if raw.get("close") is not None else max(max(self.l), max(self.rel))
         self.LW = raw["max_wait"] if raw.get("max_wait") is not None else d["max_wait"]
+        self.delta = raw.get("decision_interval")
+        self.generator = False
 
     def xy(self, node):
         """Nút 0 là kho (gốc toạ độ), nút i + 1 là yêu cầu i."""
@@ -121,29 +134,43 @@ class Report:
         self.errors.append(e)
 
 
+def decision_grid(T, delta):
+    """Lưới kỳ vọng 0, Δ, 2Δ, ... (< T) và luôn kết thúc đúng một lần tại T (cùng quy tắc với đặc tả A3)."""
+    out, k = [], 0
+    while k * delta < T - 1e-9 * max(1.0, T):
+        out.append(k * delta)
+        k += 1
+    out.append(T)
+    return out
+
+
+def legacy_grid(T, H):
+    H = max(1, H)
+    return [T * h / H for h in range(H + 1)]
+
+
 def physical_trips(lane):
-    """Ghép các mảnh của một làn xe thành chuyến vật lý: mảnh không về kho nối với mảnh kế tiếp bắt đầu tại điểm dừng cuối của nó."""
+    """Ghép các mảnh của một làn xe thành chuyến vật lý (mảnh không về kho nối với mảnh kế tiếp bắt đầu tại điểm dừng cuối của nó).
+    Mỗi chuyến vật lý giữ danh sách mảnh để kiểm giờ rời của từng mảnh."""
     out = []
     for piece in lane["trips"]:
         if out and out[-1]["_open_end"]:
             prev = out[-1]
-            last_node = prev["stops"][-1] + 1 if prev["stops"] else prev["start_node"]
+            last_node = prev["stops"][-1] + 1 if prev["stops"] else 0
             if piece["start_node"] != last_node:
                 raise ValueError(f"mảnh chuyến không liên tục: kết thúc ở nút {last_node}, mảnh sau bắt đầu ở nút {piece['start_node']}")
-            prev["stops"] = prev["stops"] + piece["stops"]
-            prev["service_starts"] = prev["service_starts"] + piece["service_starts"]
-            prev["arrivals"] = prev["arrivals"] + piece.get("arrivals", [])
+            prev["stops"] = prev["stops"] + list(piece["stops"])
+            prev["service_starts"] = prev["service_starts"] + list(piece["service_starts"])
+            prev["arrivals"] = prev["arrivals"] + list(piece.get("arrivals", []))
             prev["return"] = piece["return"]
             prev["_open_end"] = not piece["returns_to_depot"]
-            prev["_pieces"] += 1
-            prev["_resume_departs"].append(piece["depart"])
+            prev["_pieces"].append(piece)
             continue
         if piece["start_node"] != 0:
             raise ValueError(f"chuyến bắt đầu ở nút {piece['start_node']} mà không có phần đã thực thi đứng trước")
         out.append({
             "stops": list(piece["stops"]), "service_starts": list(piece["service_starts"]), "arrivals": list(piece.get("arrivals", [])),
-            "depart": piece["depart"],
-            "return": piece["return"], "_open_end": not piece["returns_to_depot"], "_pieces": 1, "_resume_departs": [],
+            "depart": piece["depart"], "return": piece["return"], "_open_end": not piece["returns_to_depot"], "_pieces": [piece],
         })
     for t in out:
         if t["_open_end"]:
@@ -151,67 +178,101 @@ def physical_trips(lane):
     return out
 
 
+def near(a, b, scale=None):
+    return abs(a - b) <= TOL * max(1.0, abs(scale if scale is not None else max(abs(a), abs(b))))
+
+
 def check_lanes(rep, lanes, where_prefix, decided_at=None):
-    """Kiểm khả thi mọi chuyến vật lý của một kế hoạch. Trả (tập đơn được phục vụ kèm số lần, tổng chi phí, các chuyến theo xe)."""
+    """Kiểm khả thi mọi chuyến vật lý của một kế hoạch.
+    Trả (số lần phục vụ từng đơn, tổng chi phí, các chuyến vật lý theo xe)."""
     inst = rep.inst
-    served = {}
-    cost = 0.0
-    by_vehicle = {}
+    served, cost, by_vehicle = {}, 0.0, {}
+    seen = set()
     for lane in lanes:
-        mode = lane["mode"]
+        mode = lane.get("mode")
+        if mode not in inst.mode:
+            rep.err(where_prefix + str(mode), "fleet", f"loại phương tiện không hợp lệ {mode!r}")
+            continue
         m = inst.mode[mode]
-        vname = f"{mode}{lane['index']}"
-        if lane["index"] >= m["count"]:
-            rep.err(where_prefix + vname, "fleet", f"xe {vname} vượt số xe {m['count']}")
+        idx = lane.get("index")
+        if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0 or idx >= m["count"]:
+            rep.err(where_prefix + f"{mode}{idx}", "fleet", f"chỉ số xe {idx!r} không hợp lệ (đội {mode} có {m['count']} xe)")
+            continue
+        vname = f"{mode}{idx}"
+        if vname in seen:
+            rep.err(where_prefix + vname, "fleet", f"xe {vname} được khai báo nhiều lần")
+            continue
+        seen.add(vname)
         try:
             trips = physical_trips(lane)
-        except ValueError as ex:
+        except (ValueError, KeyError, IndexError) as ex:
             rep.err(where_prefix + vname, "continuity", str(ex))
             continue
         by_vehicle[vname] = trips
         prev_return = None
         for k, t in enumerate(trips):
             w = f"{where_prefix}{vname}/trip{k}"
-            if len(t["service_starts"]) != len(t["stops"]):
-                rep.err(w, "schedule", "số mốc giờ phục vụ khác số điểm dừng")
+            if mode == "drone" and len(t["_pieces"]) > 1:
+                rep.err(w, "drone_split", "chuyến drone bị tách (drone đã cất cánh phải giữ nguyên cả chuyến)")
+            if len(t["service_starts"]) != len(t["stops"]) or len(t["arrivals"]) != len(t["stops"]):
+                rep.err(w, "schedule", "số mốc giờ đến / giờ phục vụ khác số điểm dừng")
                 continue
-            if prev_return is not None and prev_return > 0 and t["depart"] < prev_return + m["turnaround"] - TOL:
-                rep.err(w, "turnaround", "khởi hành trước khi xong turnaround", t["depart"], prev_return + m["turnaround"])
+            if prev_return is not None and prev_return > 0 and t["depart"] < prev_return + m["turnaround"] - TOL * max(1.0, prev_return):
+                rep.err(w, "turnaround", "khởi hành trước khi chuyến trước về kho và xong turnaround", t["depart"], prev_return + m["turnaround"])
             if t["depart"] < -TOL:
                 rep.err(w, "schedule", "khởi hành trước 0", t["depart"])
-            node, clock, load, dist = 0, t["depart"], 0.0, 0.0
+            node, load, dist, i = 0, 0.0, 0.0, 0
+            leave = None
             done_times = []
-            for i, (req, start) in enumerate(zip(t["stops"], t["service_starts"])):
-                if not (0 <= req < inst.n):
-                    rep.err(w, "request", f"mã yêu cầu không hợp lệ {req}")
+            ok = True
+            for pk, piece in enumerate(t["_pieces"]):
+                if pk == 0:
+                    leave = piece["depart"]
+                else:
+                    # phần dư rời điểm tách v không sớm hơn lúc phục vụ xong v
+                    if piece["depart"] < leave - TOL * max(1.0, leave):
+                        rep.err(w, "split_departure", f"mảnh {pk} rời điểm tách trước khi phục vụ xong", piece["depart"], leave)
+                    leave = max(leave, piece["depart"])
+                for _ in piece["stops"]:
+                    req, start, arr = t["stops"][i], t["service_starts"][i], t["arrivals"][i]
+                    i += 1
+                    if not (isinstance(req, int) and 0 <= req < inst.n):
+                        rep.err(w, "request", f"mã yêu cầu không hợp lệ {req!r}")
+                        ok = False
+                        break
+                    served[req] = served.get(req, 0) + 1
+                    if mode == "drone" and not inst.drone_ok[req]:
+                        rep.err(w, "drone_eligibility", "drone phục vụ đơn không được phép", req=req)
+                    leg = inst.dist(node, req + 1)
+                    dist += leg
+                    expected = leave + leg / m["speed"]
+                    if not near(arr, expected):
+                        rep.err(w, "travel_time", "giờ đến khác giờ rời điểm trước + d/v", arr, expected, req=req)
+                    if start < max(arr, expected) - TOL * max(1.0, start):
+                        rep.err(w, "travel_time", "bắt đầu phục vụ trước khi đến nơi", start, max(arr, expected), req=req)
+                    if start < inst.e[req] - TOL * max(1.0, inst.e[req]):
+                        rep.err(w, "time_window", "bắt đầu phục vụ trước e_i", start, inst.e[req], req=req)
+                    if start > inst.l[req] + TOL * max(1.0, inst.l[req]):
+                        rep.err(w, "time_window", "bắt đầu phục vụ sau l_i", start, inst.l[req], req=req)
+                    if decided_at is not None and req in decided_at and start < decided_at[req] - TOL * max(1.0, decided_at[req]):
+                        rep.err(w, "decision_time", "phục vụ trước khi đơn được quyết định nhận", start, decided_at[req], req=req)
+                    load += inst.q[req]
+                    if load > m["cap"] + TOL * max(1.0, m["cap"]):
+                        rep.err(w, "capacity", "vượt sức chứa", load, m["cap"], req=req)
+                    leave = max(start, arr, expected) + inst.s[req]
+                    done_times.append((req, start + inst.s[req]))
+                    node = req + 1
+                if not ok:
                     break
-                served[req] = served.get(req, 0) + 1
-                if mode == "drone" and not inst.drone_ok[req]:
-                    rep.err(w, "drone_eligibility", "drone phục vụ đơn không được phép", req=req)
-                leg = inst.dist(node, req + 1)
-                dist += leg
-                arrival = clock + leg / m["speed"]
-                if start < arrival - TOL * max(1.0, arrival):
-                    rep.err(w, "travel_time", "bắt đầu phục vụ trước khi đến nơi", start, arrival, req=req)
-                if start < inst.e[req] - TOL * max(1.0, inst.e[req]):
-                    rep.err(w, "time_window", "bắt đầu phục vụ trước e_i", start, inst.e[req], req=req)
-                if start > inst.l[req] + TOL * max(1.0, inst.l[req]):
-                    rep.err(w, "time_window", "bắt đầu phục vụ sau l_i", start, inst.l[req], req=req)
-                if decided_at is not None and req in decided_at and start < decided_at[req] - TOL * max(1.0, decided_at[req]):
-                    rep.err(w, "decision_time", "phục vụ trước khi đơn được quyết định nhận", start, decided_at[req], req=req)
-                load += inst.q[req]
-                if load > m["cap"] + TOL * max(1.0, m["cap"]):
-                    rep.err(w, "capacity", "vượt sức chứa", load, m["cap"], req=req)
-                clock = max(start, arrival) + inst.s[req]
-                done_times.append((req, start + inst.s[req]))
-                node = req + 1
+            if not ok:
+                continue
             back = inst.dist(node, 0)
             dist += back
-            ret_min = clock + back / m["speed"]
+            ret_expected = leave + back / m["speed"]
             ret = t["return"]
-            if ret < ret_min - TOL * max(1.0, ret_min):
-                rep.err(w, "travel_time", "giờ về kho sớm hơn thời gian di chuyển cho phép", ret, ret_min)
-            ret = max(ret, ret_min)
+            if not near(ret, ret_expected):
+                rep.err(w, "travel_time", "giờ về kho khác giờ rời điểm cuối + d/v", ret, ret_expected)
+            ret = max(ret, ret_expected)
             if ret > inst.T + TOL * max(1.0, inst.T):
                 rep.err(w, "horizon", "về kho sau T", ret, inst.T)
             if ret - t["depart"] > m["endurance"] + TOL * max(1.0, m["endurance"]):
@@ -221,63 +282,113 @@ def check_lanes(rep, lanes, where_prefix, decided_at=None):
                     rep.err(w, "max_wait", "hàng giữ trên xe quá L^W", ret - done, inst.LW, req=req)
             cost += m["cost"] * dist
             prev_return = ret
+    for mode, m in inst.mode.items():
+        for idx in range(m["count"]):
+            if f"{mode}{idx}" not in seen:
+                rep.err(where_prefix + f"{mode}{idx}", "fleet", f"thiếu phương tiện {mode}{idx} trong kế hoạch")
     return served, cost, by_vehicle
 
 
 def locked_part(trip, mode, t_next, inst):
-    """Phần chuyến (trong kế hoạch lần họp h) đã thực thi hoặc bị khoá tại lần họp kế tiếp t_next. None nếu chưa khởi hành."""
+    """Phần chuyến đã thực thi hoặc bị khoá tại lần họp t_next: (số điểm dừng bị khoá, cả chuyến bị khoá?). None nếu chưa khởi hành.
+    Drone đã cất cánh: cả chuyến. Xe tải: các điểm dừng đến hết điểm v (điểm đầu tiên chưa phục vụ xong); nếu tại t_next xe còn
+    đứng ở điểm trước (đã phục vụ xong nhưng chưa rời đi, kể cả rời đúng lúc t_next) thì chưa đi vào cung tới v."""
     if not trip["depart"] < t_next - TOL * max(1.0, t_next):
         return None
+    n = len(trip["stops"])
     if mode == "drone":
-        return trip["stops"], trip["service_starts"]
-    # Điểm v: điểm dừng đầu tiên chưa phục vụ xong tại t_next. Nếu tại t_next xe vẫn còn đứng ở điểm dừng trước đó
-    # (đã phục vụ xong nhưng chưa rời đi, kể cả rời đúng lúc t_next) thì xe chưa đi vào cung tới v: phần khoá dừng ở điểm trước.
+        return n, True
     tol = 1e-9 * max(1.0, t_next)
     k = next((i for i, (r, st) in enumerate(zip(trip["stops"], trip["service_starts"])) if st + inst.s[r] > t_next + tol), None)
     if k is None:
-        return trip["stops"], trip["service_starts"]
-    if k > 0 and len(trip["arrivals"]) == len(trip["stops"]):
+        # mọi điểm đã phục vụ xong: chặng về kho đã bắt đầu (hoặc xe đã về) thì cả chuyến bị khoá
+        last_end = trip["service_starts"][-1] + inst.s[trip["stops"][-1]] if n else trip["depart"]
+        return n, last_end < t_next - tol or trip["return"] <= t_next + tol
+    if k > 0 and len(trip["arrivals"]) == n:
         leave_prev = trip["arrivals"][k] - inst.dist(trip["stops"][k - 1] + 1, trip["stops"][k] + 1) / inst.mode[mode]["speed"]
         if leave_prev >= t_next - tol:
-            return trip["stops"][:k], trip["service_starts"][:k]
-    return trip["stops"][: k + 1], trip["service_starts"][: k + 1]
+            return k, False
+    return k + 1, False
 
 
-def check(instance_path, solution_path):
+def compare_locked(rep, where, trip, mode, t_next, inst, later_trips, later_name):
+    part = locked_part(trip, mode, t_next, inst)
+    if part is None:
+        return
+    nlock, whole = part
+    match = [ft for ft in later_trips if near(ft["depart"], trip["depart"])]
+    if not match:
+        rep.err(where, "past_modified", f"chuyến đã khởi hành trước t={t_next} không còn trong {later_name}", trip["depart"])
+        return
+    ft = match[0]
+    same = (ft["stops"][:nlock] == trip["stops"][:nlock]
+            and all(near(a, b) for a, b in zip(ft["service_starts"][:nlock], trip["service_starts"][:nlock]))
+            and all(near(a, b) for a, b in zip(ft["arrivals"][:nlock], trip["arrivals"][:nlock])))
+    if whole:
+        same = same and ft["stops"] == trip["stops"] and near(ft["return"], trip["return"])
+    if not same:
+        rep.err(where, "past_modified",
+                f"phần đã thực thi hoặc bị khoá tại t={t_next} bị thay đổi trong {later_name}: {trip['stops'][:nlock]} thành {ft['stops'][:nlock]}"
+                + (f", về kho {trip['return']} thành {ft['return']}" if whole else ""))
+
+
+def check(instance_path, solution_path, delta=None, legacy_h=40):
     inst = Instance(instance_path)
     with open(solution_path) as f:
         sol = json.load(f)
     rep = Report(inst)
     summary = sol.get("summary", {})
-    epochs = sol["epochs"]
+    epochs = sol.get("epochs") or []
+    plans = sol.get("plans") or []
     times = [e["t"] for e in epochs]
 
-    # Quyết định nhận / từ chối: mỗi đơn đã xuất hiện trước hoặc tại T được quyết định đúng một lần, ở lần họp đầu tiên t_h >= t^rel.
+    # Ánh xạ ID gốc.
+    sids = sol.get("source_ids")
+    if inst.generator:
+        if sids != inst.ids:
+            rep.err("source_ids", "mapping", "source_ids không khớp thứ tự ID trong tệp instance")
+    elif sids is not None and sids != inst.ids:
+        rep.err("source_ids", "mapping", "source_ids không khớp chỉ số yêu cầu")
+
+    # Lưới quyết định kỳ vọng.
+    d = delta if delta is not None else inst.delta
+    grid = decision_grid(inst.T, d) if d is not None else legacy_grid(inst.T, legacy_h)
+    if len(times) != len(grid) or not all(near(a, b, inst.T) for a, b in zip(times, grid)):
+        rep.err("epochs", "decision_grid", f"lưới quyết định xuất ra ({len(times)} mốc, cuối {times[-1] if times else None}) "
+                f"khác lưới kỳ vọng ({len(grid)} mốc, cuối {grid[-1]})", len(times), len(grid))
+
+    # Quyết định nhận / từ chối: mỗi đơn xuất hiện trước hoặc tại T được quyết định đúng một lần, ở mốc kỳ vọng đầu tiên >= t^rel.
     decided_at, accepted, rejected = {}, set(), set()
     for h, e in enumerate(epochs):
         for kind, ids in (("accepted", e["accepted"]), ("rejected", e["rejected"])):
             for i in ids:
+                if not (isinstance(i, int) and 0 <= i < inst.n):
+                    rep.err(f"epoch{h}", "decision", f"mã yêu cầu không hợp lệ {i!r}")
+                    continue
                 if i in decided_at:
                     rep.err(f"epoch{h}", "decision", "đơn được quyết định hai lần", req=i)
                 decided_at[i] = e["t"]
                 (accepted if kind == "accepted" else rejected).add(i)
-                prev_t = times[h - 1] if h > 0 else -math.inf
-                # t_{h-1} < t^rel_i <= t_h (đơn xuất hiện đúng tại t_{h-1} phải được quyết định ở lần họp h-1)
-                after_prev = h == 0 or inst.rel[i] > prev_t + 1e-9 * max(1.0, abs(prev_t))
-                if not (after_prev and inst.rel[i] <= e["t"] + 1e-9 * max(1.0, e["t"])):
-                    rep.err(f"epoch{h}", "decision", "đơn không được quyết định ở lần họp đầu tiên sau khi xuất hiện", inst.rel[i], e["t"], req=i)
     for i in range(inst.n):
-        if inst.rel[i] <= times[-1] + TOL and i not in decided_at:
-            rep.err("final", "decision", "đơn đã xuất hiện nhưng không được quyết định", req=i)
+        if inst.rel[i] <= inst.T + 1e-9 * max(1.0, inst.T):
+            due = next((t for t in grid if inst.rel[i] <= t + 1e-9 * max(1.0, t)), None)
+            if i not in decided_at:
+                rep.err("final", "decision", "đơn xuất hiện trước hoặc tại T nhưng không được quyết định", req=i)
+            elif due is not None and not near(decided_at[i], due, inst.T):
+                rep.err("decision", "decision", "đơn không được quyết định ở lần họp đầu tiên sau khi xuất hiện", decided_at[i], due, req=i)
+        elif i in decided_at:
+            rep.err("decision", "decision", "đơn xuất hiện sau T nhưng lại được quyết định", req=i)
 
     # Kế hoạch từng lần họp: khả thi, phủ đúng tập đơn đã nhận tới lúc đó.
-    plans = sol.get("plans") or []
     if len(plans) != len(epochs):
         rep.err("plans", "export", f"số kế hoạch ({len(plans)}) khác số lần họp ({len(epochs)})")
     acc_so_far = set()
     plan_trips = []
     for h, plan in enumerate(plans):
-        acc_so_far |= set(epochs[h]["accepted"]) if h < len(epochs) else set()
+        if h < len(epochs):
+            acc_so_far |= set(epochs[h]["accepted"])
+            if not near(plan.get("t", math.nan), epochs[h]["t"], inst.T):
+                rep.err(f"plan{h}", "export", "mốc của kế hoạch khác mốc của lần họp")
         served_h, _, by_vehicle = check_lanes(rep, plan["lanes"], f"plan{h}/", decided_at)
         plan_trips.append(by_vehicle)
         for i, c in served_h.items():
@@ -290,6 +401,8 @@ def check(instance_path, solution_path):
 
     # Lời giải cuối (lịch đã thực thi).
     final = sol["final"]
+    if plans and final["lanes"] != plans[-1]["lanes"]:
+        rep.err("final", "continuity", "lời giải cuối khác kế hoạch của lần họp cuối")
     served, cost, final_trips = check_lanes(rep, final["lanes"], "final/", decided_at)
     for i, c in served.items():
         if c != 1:
@@ -307,50 +420,51 @@ def check(instance_path, solution_path):
             if classes[i] != "Rejected":
                 rep.err("final", "class", f"đơn bị từ chối có lớp {classes[i]}", req=i)
 
-    # Không sửa quá khứ: phần đã thực thi / bị khoá trước lần họp kế tiếp phải giữ nguyên trong lời giải cuối.
+    # Không sửa quá khứ: phần đã thực thi / bị khoá tại lần họp kế tiếp phải giữ nguyên ở kế hoạch kế tiếp và ở lời giải cuối.
     for h in range(min(len(plan_trips), len(times)) - 1):
         t_next = times[h + 1]
         for vname, trips in plan_trips[h].items():
             mode = "drone" if vname.startswith("drone") else "truck"
-            fin = final_trips.get(vname, [])
             for k, trip in enumerate(trips):
-                part = locked_part(trip, mode, t_next, inst)
-                if part is None:
-                    continue
-                stops, starts = part
-                match = [ft for ft in fin if close_enough(ft["depart"], trip["depart"])]
-                if not match:
-                    rep.err(f"plan{h}/{vname}/trip{k}", "past_modified", "chuyến đã khởi hành trước lần họp kế tiếp không còn trong lời giải cuối", trip["depart"])
-                    continue
-                ft = match[0]
-                same = ft["stops"][: len(stops)] == stops and all(close_enough(a, b) for a, b in zip(ft["service_starts"], starts))
-                if mode == "drone":
-                    same = same and ft["stops"] == stops
-                if not same:
-                    rep.err(f"plan{h}/{vname}/trip{k}", "past_modified",
-                            f"phần đã thực thi hoặc bị khoá tại t={t_next} bị thay đổi: {stops} thành {ft['stops'][:len(stops)]}")
+                w = f"plan{h}/{vname}/trip{k}"
+                if h + 1 < len(plan_trips):
+                    compare_locked(rep, w, trip, mode, t_next, inst, plan_trips[h + 1].get(vname, []), f"kế hoạch {h + 1}")
+                compare_locked(rep, w, trip, mode, t_next, inst, final_trips.get(vname, []), "lời giải cuối")
 
     value = sum(inst.v[i] for i in served)
     rec = {"value": value, "cost": cost, "profit": value - cost}
     for k in ("value", "cost", "profit"):
-        if k in summary and not close_enough(summary[k], rec[k]):
+        if not isinstance(summary.get(k), (int, float)) or isinstance(summary.get(k), bool):
+            rep.err("summary", "objective", f"thiếu trường {k} trong số đo solver báo")
+        elif not close_enough(summary[k], rec[k]):
             rep.err("final", "objective", f"{k} solver báo khác giá trị tính lại", summary[k], rec[k])
     return rep, rec
 
 
 def main(argv):
-    if len(argv) < 3:
+    args = [a for a in argv[1:]]
+    opts = {}
+    for key in ("--json", "--delta", "--legacy-h"):
+        if key in args:
+            j = args.index(key)
+            opts[key] = args[j + 1]
+            del args[j:j + 2]
+    if len(args) != 2:
         print(__doc__)
         return 2
     try:
-        rep, rec = check(argv[1], argv[2])
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as ex:
-        out = {"ok": False, "errors": [{"where": "input", "constraint": "read", "detail": str(ex)}]}
+        rep, rec = check(args[0], args[1], delta=float(opts["--delta"]) if "--delta" in opts else None,
+                         legacy_h=int(opts.get("--legacy-h", 40)))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, json.JSONDecodeError) as ex:
+        out = {"ok": False, "n_errors": 1, "errors": [{"where": "input", "constraint": "read", "detail": f"{type(ex).__name__}: {ex}"}]}
+        if "--json" in opts:
+            with open(opts["--json"], "w") as f:
+                json.dump(out, f, ensure_ascii=False, indent=1)
         print(json.dumps(out, ensure_ascii=False))
         return 2
     out = {"ok": not rep.errors, "n_errors": len(rep.errors), "recomputed": rec, "errors": rep.errors[:200]}
-    if "--json" in argv:
-        with open(argv[argv.index("--json") + 1], "w") as f:
+    if "--json" in opts:
+        with open(opts["--json"], "w") as f:
             json.dump(out, f, ensure_ascii=False, indent=1)
     print(json.dumps({k: out[k] for k in ("ok", "n_errors", "recomputed")} | {"first_errors": rep.errors[:5]}, ensure_ascii=False))
     return 0 if out["ok"] else 1

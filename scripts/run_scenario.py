@@ -33,7 +33,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "target", "release", "vrp")
 CHECKER = os.path.join(ROOT, "scripts", "check_solution.py")
 
-PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "delta": "delta", "epochs": "epochs"}
+PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "delta": "delta", "epochs": "epochs",
+              "max_iterations": "iters", "time_limit": "time"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]
 
@@ -86,10 +87,8 @@ def load_scenario(path):
         die("kịch bản chưa ghim instance nào (python3 scripts/pin_instances.py <thư mục> >> <kịch bản>)")
     if sc["budget_mode"] not in ("fixed_iteration", "fixed_time"):
         die("budget_mode phải là fixed_iteration hoặc fixed_time")
-    if sc["budget_mode"] == "fixed_iteration" and "max_iterations" not in sc:
-        die("fixed_iteration cần max_iterations (ngân sách số vòng lặp tối đa mỗi lần họp)")
-    if sc["budget_mode"] == "fixed_time" and "time_limit" not in sc:
-        die("fixed_time cần time_limit (giây mỗi lần họp)")
+    budget_key = "max_iterations" if sc["budget_mode"] == "fixed_iteration" else "time_limit"
+    other_key = "time_limit" if budget_key == "max_iterations" else "max_iterations"
     for m in sc["methods"]:
         if m not in ("greedy", "std", "full"):
             die(f"phương pháp không hợp lệ: {m}")
@@ -99,6 +98,17 @@ def load_scenario(path):
         if "label" not in c:
             die("mỗi [[configs]] cần `label`")
     sc["_configs"] = [{"label": c["label"], **base, **{k: v for k, v in c.items() if k != "label"}} for c in configs]
+    labels = [c["label"] for c in sc["_configs"]]
+    if len(set(labels)) != len(labels):
+        die("nhãn cấu hình bị trùng")
+    for c in sc["_configs"]:
+        # ngân sách: khoá cấp kịch bản, hoặc ghi đè theo từng cấu hình (khảo sát N)
+        c.setdefault(budget_key, sc.get(budget_key))
+        if c[budget_key] is None:
+            die(f"{sc['budget_mode']} cần {budget_key} (ở cấp kịch bản hoặc trong từng [[configs]])")
+        if c.get(other_key) is not None:
+            die(f"cấu hình {c['label']}: {other_key} không dùng được ở chế độ {sc['budget_mode']}")
+        c.pop(other_key, None)
     for c in sc["_configs"]:
         for k, v in c.items():
             if k == "label":
@@ -134,6 +144,14 @@ def check_preconditions(sc, args):
     return rev
 
 
+def job_key(sc, cfg, inst, method, seed, rev, checker_hash, bin_hash):
+    """Khoá tái sử dụng kết quả khi --resume: đổi bất kỳ thành phần nào (mã, bản dịch, bộ kiểm tra, dữ liệu, tham số, ngân sách,
+    phương pháp, seed) thì lần chạy phải chạy lại."""
+    blob = json.dumps({"rev": rev, "bin": bin_hash, "checker": checker_hash, "budget_mode": sc["budget_mode"],
+                       "cfg": cfg, "inst": inst["sha256"], "method": method, "seed": seed}, sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
 def job_id(cfg, inst, method, seed):
     stem = os.path.splitext(os.path.basename(inst["path"]))[0]
     return f"{cfg['label']}__{stem}__{method}__s{seed}"
@@ -144,10 +162,6 @@ def run_job(sc, cfg, inst, method, seed, out_dir):
     sol = os.path.join(out_dir, "solutions", jid + ".json")
     rep = os.path.join(out_dir, "checks", jid + ".json")
     cmd = [BIN, "--run", os.path.join(ROOT, inst["path"]), f"method={method}", f"seed={seed}", f"out={sol}"]
-    if sc["budget_mode"] == "fixed_iteration":
-        cmd.append(f"iters={sc['max_iterations']}")
-    else:
-        cmd.append(f"time={sc['time_limit']}")
     for k, flag in PARAM_KEYS.items():
         if k in cfg:
             cmd.append(f"{flag}={cfg[k]}")
@@ -173,7 +187,10 @@ def run_job(sc, cfg, inst, method, seed, out_dir):
     row["method_label"] = summary.get("method")
     if res.stderr.strip():
         row["solver_stderr"] = res.stderr.strip()[-500:]
-    chk = subprocess.run([sys.executable, CHECKER, os.path.join(ROOT, inst["path"]), sol, "--json", rep], capture_output=True, text=True)
+    chk_cmd = [sys.executable, CHECKER, os.path.join(ROOT, inst["path"]), sol, "--json", rep, "--legacy-h", str(cfg.get("epochs", 40))]
+    if "delta" in cfg:
+        chk_cmd += ["--delta", str(cfg["delta"])]
+    chk = subprocess.run(chk_cmd, capture_output=True, text=True)
     try:
         report = json.load(open(rep))
     except (OSError, ValueError):
@@ -216,34 +233,45 @@ def main():
         jobs = cores
 
     partial = os.path.join(out_dir, "results.jsonl")
-    done = {}
+    checker_hash, bin_hash = sha256(CHECKER), sha256(BIN)
+    grid = list(itertools.product(sc["_configs"], sc["instances"], sc["methods"], sc["seeds"]))
+    keys = {job_id(*g): job_key(sc, *g, rev, checker_hash, bin_hash) for g in grid}
+    done, stale = {}, 0
     if args.resume and os.path.exists(partial):
         for line in open(partial):
             r = json.loads(line)
-            done[r["_job"]] = r
-    grid = list(itertools.product(sc["_configs"], sc["instances"], sc["methods"], sc["seeds"]))
+            if keys.get(r["_job"]) == r.get("_key"):
+                done[r["_job"]] = r
+            else:
+                stale += 1
+        if stale:
+            print(f"--resume: bỏ {stale} kết quả cũ không khớp mã / bản dịch / bộ kiểm tra / dữ liệu / tham số hiện tại")
+        # viết lại nhật ký chỉ với các dòng còn dùng được
+        with open(partial, "w") as f:
+            for r in done.values():
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
     todo = [g for g in grid if job_id(*g) not in done]
     manifest = {
         "scenario": sc["name"], "git_rev": rev, "started": datetime.datetime.now().isoformat(timespec="seconds"),
         "cpu": cpu_model(), "physical_cores": cores, "jobs": jobs, "python": sys.version.split()[0],
         "rustc": subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip(),
-        "total_runs": len(grid), "resumed_runs": len(grid) - len(todo),
+        "total_runs": len(grid), "resumed_runs": len(grid) - len(todo), "checker_sha256": checker_hash, "vrp_sha256": bin_hash,
     }
     print(f"Kịch bản {sc['name']}: {len(grid)} lần chạy ({len(todo)} cần chạy), {jobs} tiến trình, mã {rev}")
     with open(partial, "a") as log, ThreadPoolExecutor(max_workers=jobs) as pool:
         futs = {pool.submit(run_job, sc, *g, out_dir): g for g in todo}
         for n, fut in enumerate(as_completed(futs), 1):
             jid, row = fut.result()
-            row.update(_job=jid, git_rev=rev, cpu=manifest["cpu"], jobs=jobs)
+            row.update(_job=jid, _key=keys[jid], git_rev=rev, cpu=manifest["cpu"], jobs=jobs, checker_sha256=checker_hash, vrp_sha256=bin_hash)
             log.write(json.dumps(row, ensure_ascii=False) + "\n")
             log.flush()
             done[jid] = row
             print(f"[{n}/{len(todo)}] {jid}: {row['status']}" + (f" ({row.get('error')})" if row["status"] != "ok" else ""), flush=True)
 
     rows = [done[job_id(*g)] for g in grid]
-    keys = CSV_FIRST + sorted({k for r in rows for k in r} - set(CSV_FIRST) - {"_job"})
+    cols = CSV_FIRST + sorted({k for r in rows for k in r} - set(CSV_FIRST) - {"_job", "_key"})
     with open(os.path.join(out_dir, "results.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow(r)
