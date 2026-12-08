@@ -32,8 +32,8 @@ n_anc = 8
 k = 4
 # delta = 600                      # ghi đè Δ (giây) của tệp instance
 
-[[configs]]                        # tuỳ chọn: lưới cấu hình (Bảng 1, Bảng 2)
-label = "g0.10_j18"
+[[configs]]                        # tuỳ chọn: lưới cấu hình (Bảng 1, Bảng 2, khảo sát N)
+label = "g0.10_j18"                # max_iterations / time_limit cũng ghi đè được theo từng cấu hình
 gamma = 0.10
 n_jcar = 18
 
@@ -46,10 +46,14 @@ sha256 = "..."
 
 | Tệp | Mục đích | Cần điền trước khi giao |
 |---|---|---|
-| `pilot_v3_n1000.toml` | xác nhận N = 1 000 sau nhóm A trên 6 pilot V3 | ghim 6 tệp pilot V3 |
+| `pilot_v3_n1000.toml` | 6 pilot V3, Greedy-PAR / Std / Full, N = 1 000 | đã ghim |
+| `pilot_v3_nsweep.toml` | khảo sát N = 500, 1 000, 2 000, 5 000 sau A1 (Std, Full) | đã ghim |
 | `table1_gamma_njcar.toml` | Bảng 1: γ × n_JCAR (Full, 10 seed) | ghim bộ hiệu chỉnh |
 | `table2_nanc_k.toml` | Bảng 2: n_anc × K (Full, 10 seed) | γ, n_JCAR chốt từ Bảng 1; ghim bộ hiệu chỉnh |
 | `table4_methods.toml` | Bảng 4: Greedy-PAR, Std, Full | tham số chốt từ Bảng 1–2; ghim benchmark |
 | `realtime_fixed_time.toml` | so sánh theo thời gian thực (Fixed-Time) | như Bảng 4 |
 
 Kịch bản thiếu instance hoặc còn tham số chưa điền số sẽ bị bộ chạy từ chối.
+
+`--resume` chỉ dùng lại một kết quả khi khoá của nó khớp: git revision, mã băm của bản dịch `vrp` và của bộ kiểm tra,
+checksum instance, tham số, ngân sách, phương pháp và seed. Khác bất kỳ thứ gì thì lần chạy đó được chạy lại.

@@ -13,14 +13,31 @@ for stem in 10.10.1 10.20.3 12.5.2 20.10.2 50.10.1 50.20.3 100.10.2 100.20.1 100
  done
 done
 python3 - "$OUT" regress/v1.0_fingerprint.jsonl <<'PY'
-import json, sys
-cur = [json.loads(l) for l in open(sys.argv[1])]
-ref = [json.loads(l) for l in open(sys.argv[2])]
-same = {m: [0, 0] for m in ("Greedy-PAR", "CP-HLNS-Std", "Full CP-HLNS")}
-for a, b in zip(cur, ref):
-    same[a["method"]][1] += 1
-    same[a["method"]][0] += a == b
-for m, (s, n) in same.items():
+import json, os, sys
+def load(p):
+    out = {}
+    for line in open(p):
+        d = json.loads(line)
+        key = (os.path.basename(d["file"]), d["method"], d["seed"], d["iters"], d["epochs"])
+        if key in out:
+            sys.exit(f"LỖI: lần chạy trùng {key} trong {p}")
+        out[key] = d
+    return out
+cur, ref = load(sys.argv[1]), load(sys.argv[2])
+missing, extra = sorted(set(ref) - set(cur)), sorted(set(cur) - set(ref))
+for k in missing:
+    print("THIẾU lần chạy:", k)
+for k in extra:
+    print("THỪA lần chạy:", k)
+same = {}
+for k in sorted(set(ref) & set(cur)):
+    s, n = same.get(k[1], (0, 0))
+    a, b = dict(cur[k]), dict(ref[k])
+    a.pop("file"), b.pop("file")
+    same[k[1]] = (s + (a == b), n + 1)
+print(f"Đối chiếu {len(set(ref) & set(cur))}/{len(ref)} lần chạy theo (instance, phương pháp, seed, iters, H)")
+for m, (s, n) in sorted(same.items()):
     print(f"{m:14s} giống hệt v1.0: {s}/{n}")
-sys.exit(0 if same["Greedy-PAR"][0] == same["Greedy-PAR"][1] else 1)
+ok = not missing and not extra and same.get("Greedy-PAR", (0, 1))[0] == same.get("Greedy-PAR", (0, 1))[1]
+sys.exit(0 if ok else 1)
 PY

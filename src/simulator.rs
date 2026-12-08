@@ -415,6 +415,50 @@ impl Simulator {
 
 #[cfg(test)]
 mod tests {
+    /// A7: một chuyến xe tải dài bị tách qua nhiều lần họp. Mười khách trên một đường thẳng, biết hết từ đầu, một xe tải;
+    /// Δ = 15 nên xe đang chạy khi họp nhiều lần. Các mảnh phải nối liền (mảnh sau bắt đầu ở điểm dừng cuối của mảnh trước),
+    /// giữ nguyên thứ tự và mốc giờ đã thực thi, phục vụ mỗi khách đúng một lần.
+    #[test]
+    fn a_running_truck_is_split_consistently_over_many_epochs() {
+        let rows: Vec<Vec<f64>> = (1..=10).map(|i| vec![10.0 * i as f64, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 1_000.0, 2.0]).collect();
+        let input = RawInput { requests: rows, truck_vel: 1.0, truck_cap: 100.0, truck_num: 1, close: Some(1_000.0), decision_interval: Some(15.0), ..Default::default() };
+        let mut sim = Simulator::new(&input, Method::GreedyPar, AlgoParams { max_iterations: 5, ..Default::default() }, 1);
+        let mut snapshots: Vec<(f64, Vec<Trip>)> = Vec::new();
+        for t in sim.decision_times() {
+            sim.run_at(t);
+            snapshots.push((t, sim.state.truck_trips[0].clone()));
+        }
+        assert_eq!(sim.stats.split_failures, 0);
+        assert_eq!(sim.stats.commitment_violations, 0);
+        let lane = &sim.state.truck_trips[0];
+        let pieces = lane.iter().take_while(|t| !t.returns_to_depot).count() + 1;
+        assert!(pieces >= 4, "chuyến chỉ bị tách thành {} mảnh", pieces);
+        // các mảnh nối liền
+        for w in lane.windows(2) {
+            if !w[0].returns_to_depot {
+                assert_eq!(w[1].start_node, w[0].stops.last().unwrap() + 1, "mảnh sau phải bắt đầu ở điểm dừng cuối của mảnh trước");
+                let end_prev = w[0].service_times.last().unwrap() + 2.0;
+                assert!(w[1].depart_time >= end_prev - 1e-9, "mảnh sau rời điểm tách trước khi phục vụ xong");
+            }
+        }
+        // mỗi khách được phục vụ đúng một lần
+        let mut seen: Vec<usize> = lane.iter().flat_map(|t| t.stops.clone()).collect();
+        seen.sort();
+        assert_eq!(seen, (0..10).collect::<Vec<_>>());
+        // phần đã phục vụ xong ở mỗi lần họp được giữ nguyên tới cuối (cùng khách, cùng giờ phục vụ)
+        let final_starts: std::collections::HashMap<usize, f64> =
+            lane.iter().flat_map(|t| t.stops.iter().copied().zip(t.service_times.iter().copied())).collect();
+        for (t, plan) in &snapshots {
+            for trip in plan {
+                for (&r, &st) in trip.stops.iter().zip(&trip.service_times) {
+                    if st + 2.0 <= *t {
+                        assert!((final_starts[&r] - st).abs() < 1e-9, "giờ phục vụ đã thực thi của khách {} bị đổi", r);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn delta_grid_matches_the_acceptance_cases() {
         assert_eq!(decision_times(14_400.0, 600.0).len(), 25);
