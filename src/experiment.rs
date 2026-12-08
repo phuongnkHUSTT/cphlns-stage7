@@ -140,7 +140,7 @@ pub struct RunResult {
 pub fn run_one(set: &str, stem: &str, realisation: usize, params: &AlgoParams, method: Method, seed: u32, label: &str) -> Result<RunResult, String> {
     let dir = format!("dataset/{}", set);
     let path = format!("{}/{}", dir, crate::instancegen::realisation_file(&dir, stem, realisation));
-    let data: RawInput = serde_json::from_str(&fs::read_to_string(&path).map_err(|e| format!("{}: {}", path, e))?).map_err(|e| format!("{}: {}", path, e))?;
+    let data: RawInput = crate::convert::load_input(&path)?;
     let started = Instant::now();
     let mut sim = Simulator::new(&data, method, *params, seed);
     sim.label = format!("{}/{}#r{} {} seed={}", set, stem, realisation, label, seed);
@@ -623,17 +623,16 @@ pub fn hsens(params: &AlgoParams, per_group: usize, hs: &[usize], total: f64, pr
 /// thái giữa các epoch.
 pub fn diagnose(set: &str, file: &str, params: &AlgoParams) -> Result<(), String> {
     let path = format!("dataset/{}/{}", set, file);
-    let data: RawInput = serde_json::from_str(&fs::read_to_string(&path).map_err(|e| format!("{}: {}", path, e))?).map_err(|e| format!("{}: {}", path, e))?;
+    let data: RawInput = crate::convert::load_input(&path)?;
     let mut sim = Simulator::new(&data, Method::Full, *params, 1000);
     println!("{:>9} {:>5} {:>5} {:>7} {:>8} {:>8} {:>7} {:>12}", "t_h", "new", "flex", "|Q|", "cands", "distinct", "improv", "profit");
-    for h in 0..=params.epochs.max(1) {
+    for now in sim.decision_times() {
         let before = sim.stats.search.clone();
         // Đếm trước khi chạy epoch: đơn sắp hé lộ tại `t_h` cộng đơn mới còn treo, và số cam kết linh hoạt hiện có.
-        let now = sim.horizon() * h as f64 / params.epochs.max(1) as f64;
         let n_new = sim.state.requests.iter().filter(|r| r.request_time <= now && sim.state.class[r.id] == crate::epoch::RequestClass::Unrevealed).count()
             + sim.state.unassigned_new().len();
         let n_flex = sim.state.class.iter().filter(|c| **c == crate::epoch::RequestClass::Flexible).count();
-        sim.run_epoch(h);
+        sim.run_at(now);
         let s = &sim.stats.search;
         println!(
             "{:9.0} {:5} {:5} {:7} {:8} {:8} {:7} {:12.1}",
@@ -682,7 +681,7 @@ fn spec_table1_configs(alpha: f64, proto: &Protocol) -> Vec<Config> {
 
 /// Đọc một tệp instance.
 fn load_input(path: &str) -> Result<RawInput, String> {
-    serde_json::from_str(&fs::read_to_string(path).map_err(|e| format!("{}: {}", path, e))?).map_err(|e| format!("{}: {}", path, e))
+    crate::convert::load_input(path)
 }
 
 /// Bản sao của instance gốc với cửa sổ nới `ℓ_i' = min(e_i + (ℓ_i − e_i)·tw, T)` và đội xe nhân `fleet` (làm tròn lên),
@@ -706,8 +705,8 @@ fn run_traced(data: &RawInput, params: &AlgoParams, seed: u32, label: &str) -> S
     let mut sim = Simulator::new(data, Method::Full, *params, seed);
     sim.label = label.to_string();
     let (mut q_sum, mut q_min, mut q_max) = (0usize, usize::MAX, 0usize);
-    for h in 0..=params.epochs.max(1) {
-        sim.run_epoch(h);
+    for t in sim.decision_times() {
+        sim.run_at(t);
         let q = sim.stats.search.q_size;
         q_sum += q;
         q_max = q_max.max(q);
@@ -753,7 +752,7 @@ fn write_rows(name: &str, header: &str, rows: &[String]) -> Result<(), String> {
 /// thi nếu được lùi giờ rời (`departure_shift`), và số thời điểm quyết định nếu dùng lưới bước cố định `step` giây.
 fn data_stats(data: &RawInput, epochs: usize, step: f64) -> String {
     use crate::common::{Trip, VehicleType};
-    let state = crate::common::VRPState::new(data, crate::config::MAX_WAIT_TIME);
+    let state = crate::common::VRPState::new(data, data.effective_max_wait());
     let (reqs, t, n) = (&state.requests, state.close_time, state.requests.len() as f64);
     let h = epochs.max(1) as f64;
     let max_e = reqs.iter().map(|r| r.time_window_start).fold(0.0, f64::max);

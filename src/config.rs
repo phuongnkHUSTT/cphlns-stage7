@@ -101,11 +101,13 @@ pub struct AlgoParams {
     /// Luật chấp nhận SA của Algorithm 5 (mặc định `true`, đúng đặc tả). `false` chỉ dùng cho ablation REV-10 "Full không SA"
     /// (`θ = 0`: chỉ nhận ứng viên không kém hơn); khi đó không rút số ngẫu nhiên cho luật chấp nhận.
     pub simulated_annealing: bool,
+    /// `Δ` ghi đè từ dòng lệnh (giây); ưu tiên hơn `decision_interval` trong tệp instance. `None` = không ghi đè.
+    pub delta_override: Option<f64>,
 }
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, alpha: 0.999, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, alpha: 0.999, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None }
     }
 }
 

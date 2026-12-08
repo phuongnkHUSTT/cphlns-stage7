@@ -142,9 +142,68 @@ pub struct RawInput {
     pub truck_turnaround: Option<f64>,
     #[serde(default)]
     pub drone_turnaround: Option<f64>,
+    /// `Δ` (giây): khoảng cách giữa hai lần họp. Thiếu thì dùng lưới cũ `t_h = hT/H` (chỉ để tương thích dữ liệu cũ).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_interval: Option<f64>,
+    /// `L^W` (giây): hạn từ lúc phục vụ xong một khách đến lúc hàng về kho. Thiếu thì dùng `config::MAX_WAIT_TIME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_wait: Option<f64>,
 }
 
 impl RawInput {
+    /// `L^W` hiệu lực: giá trị trong tệp, hoặc `config::MAX_WAIT_TIME` khi tệp thiếu trường.
+    pub fn effective_max_wait(&self) -> f64 {
+        self.max_wait.unwrap_or(crate::config::MAX_WAIT_TIME)
+    }
+
+    /// Kiểm tra dữ liệu trước khi giải; trả lỗi kèm tên trường. Cho phép 0 drone và `drone_lim`/sức chứa vô hạn.
+    pub fn validate(&self) -> Result<(), String> {
+        let pos = |name: &str, v: f64| if v.is_finite() && v > 0.0 { Ok(()) } else { Err(format!("{} phải dương và hữu hạn (đang là {})", name, v)) };
+        pos("truck_vel", self.truck_vel)?;
+        if self.drone_num > 0 {
+            pos("drone_vel", self.drone_vel)?;
+        }
+        for (name, v) in [("truck_cap", self.truck_cap), ("drone_cap", self.drone_cap), ("drone_lim", self.drone_lim)] {
+            if v.is_nan() || v <= 0.0 {
+                return Err(format!("{} phải dương (đang là {})", name, v));
+            }
+        }
+        if let Some(t) = self.close {
+            pos("close", t)?;
+        }
+        if let Some(d) = self.decision_interval {
+            pos("decision_interval", d)?;
+        }
+        if let Some(w) = self.max_wait {
+            pos("max_wait", w)?;
+        }
+        for (name, v) in [("truck_cost_coeff", self.truck_cost_coeff), ("drone_cost_coeff", self.drone_cost_coeff), ("truck_turnaround", self.truck_turnaround), ("drone_turnaround", self.drone_turnaround)] {
+            if let Some(x) = v {
+                if !x.is_finite() || x < 0.0 {
+                    return Err(format!("{} phải hữu hạn và không âm (đang là {})", name, x));
+                }
+            }
+        }
+        for (i, row) in self.requests.iter().enumerate() {
+            if row.len() != 7 && row.len() != 9 {
+                return Err(format!("yêu cầu {}: cần 7 hoặc 9 cột, có {}", i, row.len()));
+            }
+            if row.iter().any(|x| !x.is_finite()) {
+                return Err(format!("yêu cầu {}: có giá trị không hữu hạn", i));
+            }
+            if row[2] < 0.0 {
+                return Err(format!("yêu cầu {}: demand âm", i));
+            }
+            if row[5] > row[6] {
+                return Err(format!("yêu cầu {}: e = {} > ℓ = {}", i, row[5], row[6]));
+            }
+            if row.len() == 9 && row[8] < 0.0 {
+                return Err(format!("yêu cầu {}: thời gian phục vụ âm", i));
+            }
+        }
+        Ok(())
+    }
+
     /// Tham số kinh tế `c^m`, `δ^m` của instance; trường nào thiếu trong tệp thì lấy giá trị mặc định ở `config.rs`.
     pub fn economics(&self) -> crate::config::Economics {
         let d = crate::config::Economics::default();
@@ -174,6 +233,8 @@ impl Default for RawInput {
             drone_cost_coeff: None,
             truck_turnaround: None,
             drone_turnaround: None,
+            decision_interval: None,
+            max_wait: None,
         }
     }
 }

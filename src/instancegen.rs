@@ -22,7 +22,7 @@
 //! Các phần: tên tệp và hiện thực hoá → tham số biến đổi → rút thời điểm xuất hiện → ghi bộ dữ liệu → test.
 
 use crate::common::{RawInput, Rng, VRPState};
-use crate::config::{Economics, SynthesisRule, MAX_WAIT_TIME};
+use crate::config::{Economics, SynthesisRule};
 use std::fs;
 
 // -----------------------------------------------------------------------------
@@ -205,9 +205,9 @@ fn transform(sources: &[(&str, &str)], out_dir: &str, rename_to_x: bool, params:
     for (idx, (set, filename)) in sources.iter().enumerate() {
         let path = format!("dataset/{}/{}", set, filename);
         let source: RawInput =
-            serde_json::from_str(&fs::read_to_string(&path).map_err(|e| format!("{}: {}", path, e))?).map_err(|e| format!("{}: {}", path, e))?;
+            crate::convert::load_input(&path)?;
         // `VRPState::new` áp dụng `SynthesisRule`; lấy `v_i`, `s_i` từ đó để tệp ghi ra khớp đúng với những gì bộ giải thấy.
-        let scored = VRPState::new(&source, MAX_WAIT_TIME);
+        let scored = VRPState::new(&source, source.effective_max_wait());
         let horizon = source.close.unwrap_or(f64::INFINITY);
         // Bước 1: nới cửa sổ `ℓ_i'`, không vượt chân trời `T`.
         let widened: Vec<f64> = scored
@@ -330,7 +330,7 @@ mod tests {
     fn widening_respects_the_planning_horizon() {
         let source = source_10_5_1();
         let horizon = source.close.unwrap();
-        for r in VRPState::new(&source, MAX_WAIT_TIME).requests.iter() {
+        for r in VRPState::new(&source, source.effective_max_wait()).requests.iter() {
             let l = f64::min(r.time_window_start + (r.time_window_end - r.time_window_start) * 100.0, horizon);
             assert!(l <= horizon + 1e-9 && l >= r.time_window_end - 1e-9);
         }
@@ -383,7 +383,7 @@ mod tests {
         let params = arrival_params(0.9, 0.9);
         let source = source_10_5_1();
         let horizon = source.close.unwrap();
-        let scored = VRPState::new(&source, MAX_WAIT_TIME);
+        let scored = VRPState::new(&source, source.effective_max_wait());
         let caps: Vec<f64> = scored
             .requests
             .iter()

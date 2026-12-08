@@ -10,6 +10,7 @@
 
 mod common;
 mod config;
+mod convert;
 mod cphlns;
 mod epoch;
 mod experiment;
@@ -94,7 +95,7 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 /// Giải một instance bằng ba phương pháp (Greedy-PAR, CP-HLNS-Std, Full CP-HLNS) với bộ tham số `CALIBRATED_*`,
 /// rồi in lợi nhuận toàn chân trời và lộ trình từng xe. Nút `i + 1` trong lộ trình là yêu cầu `i`.
 fn solve(path: &str, args: &Args) -> Result<(), String> {
-    let data: RawInput = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let data: RawInput = convert::load_input(path)?;
     let params = config::AlgoParams { epoch_time_limit: args.f64("epoch", 0.2), epochs: args.usize("epochs", 40), ..config::AlgoParams::calibrated() };
     let seed = args.usize("seed", 42) as u32;
     println!("{}\n{}", path, "=".repeat(60));
@@ -141,7 +142,7 @@ fn solve(path: &str, args: &Args) -> Result<(), String> {
 /// Chạy một instance bằng một phương pháp với trần vòng lặp cố định (không giới hạn thời gian) và in một dòng JSON:
 /// lợi nhuận, lớp cuối của từng yêu cầu và toàn bộ lộ trình (mốc giờ làm tròn 1e-6). Dùng để kiểm tra hồi quy.
 fn fingerprint(path: &str, args: &Args) -> Result<(), String> {
-    let data: RawInput = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let data: RawInput = convert::load_input(path)?;
     let method = match args.str("method").unwrap_or("full") {
         "greedy" => Method::GreedyPar,
         "std" => Method::Standard,

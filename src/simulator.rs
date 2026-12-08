@@ -12,7 +12,7 @@
 //! luận văn Chương 2 mục "Thời điểm quyết định và trạng thái thực thi cố định", Chương 3 mục "Vòng lặp điều khiển".
 
 use crate::common::{Admission, Ctx, RawInput, Trip, VRPState, VehicleType};
-use crate::config::{AlgoParams, MAX_WAIT_TIME};
+use crate::config::AlgoParams;
 use crate::cphlns::{self, EpochStats, Method};
 use crate::epoch::RequestClass;
 
@@ -66,16 +66,42 @@ pub struct Simulator {
     pub stats: SimulatorStats,
     /// Tam phân vị khoảng cách tới kho của từng yêu cầu (0 gần, 1 giữa, 2 xa), cho bộ đếm `accepted_by_tertile`.
     tertile: Vec<usize>,
+    /// `Δ` đọc từ tệp instance (giây), nếu có.
+    file_delta: Option<f64>,
+}
+
+/// Lưới quyết định theo `Δ`: `0, Δ, 2Δ, …` và luôn kết thúc đúng một lần tại `T`
+/// (nếu `T` không chia hết cho `Δ` thì thêm `T` làm mốc cuối). Yêu cầu `T`, `Δ` dương và hữu hạn.
+pub fn decision_times(t: f64, delta: f64) -> Vec<f64> {
+    assert!(t.is_finite() && t > 0.0 && delta.is_finite() && delta > 0.0, "T = {}, Δ = {} phải dương và hữu hạn", t, delta);
+    let mut out = Vec::new();
+    let mut k = 0u64;
+    loop {
+        let tk = k as f64 * delta;
+        if tk >= t - 1e-9 * t.max(1.0) {
+            break;
+        }
+        out.push(tk);
+        k += 1;
+    }
+    out.push(t);
+    out
+}
+
+/// Lưới cũ `t_h = hT/H`, `h = 0, …, H` (giữ nguyên phép tính của v1.0 để tái lập kết quả cũ).
+pub fn legacy_decision_times(t: f64, big_h: usize) -> Vec<f64> {
+    let big_h = big_h.max(1);
+    (0..=big_h).map(|h| t * h as f64 / big_h as f64).collect()
 }
 
 impl Simulator {
     /// Dựng trạng thái ban đầu: mọi yêu cầu ở lớp `Unrevealed`, chưa có chuyến nào; `run_epoch(0)` hé lộ các đơn tĩnh.
     pub fn new(data: &RawInput, method: Method, params: AlgoParams, seed: u32) -> Self {
-        let mut state = VRPState::new(data, MAX_WAIT_TIME);
+        let mut state = VRPState::new(data, data.effective_max_wait());
         state.unserved.clear();
         state.class.iter_mut().for_each(|c| *c = RequestClass::Unrevealed);
         let tertile = Self::distance_tertiles(&state);
-        Self { state, method, params, seed, label: String::new(), stats: SimulatorStats::default(), tertile }
+        Self { state, method, params, seed, label: String::new(), stats: SimulatorStats::default(), tertile, file_delta: data.decision_interval }
     }
 
     /// Tam phân vị của `d(0, i)`: xếp hạng `k` (tăng dần, hoà thì mã nhỏ trước) thuộc nhóm `⌊3k/n⌋`.
@@ -108,18 +134,37 @@ impl Simulator {
     // Vòng chân trời cuốn: lặp qua các thời điểm quyết định
     // -----------------------------------------------------------------------------
 
-    /// Chạy đủ `H + 1` thời điểm quyết định `t_0, …, t_H` (`H = params.epochs`, tối thiểu 1).
+    /// `Δ` hiệu lực theo thứ tự ưu tiên: dòng lệnh (`params.delta_override`) > tệp instance > không có (lưới cũ theo `H`).
+    pub fn effective_delta(&self) -> Option<f64> {
+        self.params.delta_override.or(self.file_delta)
+    }
+
+    /// Các thời điểm quyết định của lần chạy: lưới theo `Δ` nếu có, ngược lại lưới cũ `t_h = hT/H` (`H = params.epochs`).
+    pub fn decision_times(&self) -> Vec<f64> {
+        match self.effective_delta() {
+            Some(d) => decision_times(self.horizon(), d),
+            None => legacy_decision_times(self.horizon(), self.params.epochs),
+        }
+    }
+
+    /// Chạy lần lượt mọi thời điểm quyết định của `decision_times()`.
     pub fn run(&mut self) -> &VRPState {
-        for h in 0..=self.params.epochs.max(1) {
-            self.run_epoch(h);
+        for t in self.decision_times() {
+            self.run_at(t);
         }
         &self.state
     }
 
-    /// Một thời điểm quyết định: đặt `current_time = t_h`, hé lộ đơn có `t^rel ≤ t_h`, rồi `optimize`.
+    /// Thời điểm quyết định thứ `h` của lưới (dùng trong test).
+    #[cfg(test)]
     pub fn run_epoch(&mut self, h: usize) {
-        let big_h = self.params.epochs.max(1);
-        self.state.current_time = self.horizon() * h as f64 / big_h as f64;
+        let t = self.decision_times()[h];
+        self.run_at(t);
+    }
+
+    /// Một thời điểm quyết định: đặt `current_time = t`, hé lộ đơn có `t^rel ≤ t`, rồi `optimize`.
+    pub fn run_at(&mut self, t: f64) {
+        self.state.current_time = t;
         let now = self.state.current_time;
         let due: Vec<usize> = self.state.requests.iter().filter(|r| r.request_time <= now).map(|r| r.id).collect();
         for id in due {
@@ -295,6 +340,66 @@ impl Simulator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn delta_grid_matches_the_acceptance_cases() {
+        assert_eq!(decision_times(14_400.0, 600.0).len(), 25);
+        assert_eq!(decision_times(14_400.0, 600.0)[24], 14_400.0);
+        assert_eq!(decision_times(14_400.0, 300.0).len(), 49);
+        assert_eq!(decision_times(1_000.0, 300.0), vec![0.0, 300.0, 600.0, 900.0, 1_000.0]);
+        assert_eq!(legacy_decision_times(1_000.0, 4), vec![0.0, 250.0, 500.0, 750.0, 1_000.0]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn delta_grid_rejects_a_non_positive_interval() {
+        decision_times(1_000.0, 0.0);
+    }
+
+    #[test]
+    fn cli_delta_overrides_the_file_and_file_overrides_the_legacy_grid() {
+        let mk = |delta: Option<f64>| RawInput {
+            requests: vec![vec![10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 900.0, 50.0, 0.0]],
+            truck_vel: 1.0,
+            truck_cap: 10.0,
+            truck_num: 1,
+            close: Some(1_000.0),
+            decision_interval: delta,
+            ..Default::default()
+        };
+        let p = AlgoParams { epochs: 4, max_iterations: 5, ..Default::default() };
+        assert_eq!(Simulator::new(&mk(None), Method::Standard, p, 1).decision_times().len(), 5);
+        assert_eq!(Simulator::new(&mk(Some(300.0)), Method::Standard, p, 1).decision_times(), vec![0.0, 300.0, 600.0, 900.0, 1_000.0]);
+        let over = AlgoParams { delta_override: Some(500.0), ..p };
+        assert_eq!(Simulator::new(&mk(Some(300.0)), Method::Standard, over, 1).decision_times(), vec![0.0, 500.0, 1_000.0]);
+    }
+
+    #[test]
+    fn requests_are_revealed_at_the_first_grid_point_not_before() {
+        // Đơn xuất hiện đúng tại mốc 300, giữa hai mốc (450) và sau mốc cuối trước T (950, chỉ thấy tại T = 1 000).
+        let rows = [300.0, 450.0, 950.0].iter().map(|&r| vec![10.0, 0.0, 1.0, 0.0, r, 0.0, 1_000.0, 50.0, 0.0]).collect();
+        let input = RawInput { requests: rows, truck_vel: 1.0, truck_cap: 10.0, truck_num: 1, close: Some(1_000.0), decision_interval: Some(300.0), ..Default::default() };
+        let mut sim = Simulator::new(&input, Method::GreedyPar, AlgoParams { max_iterations: 5, ..Default::default() }, 1);
+        let seen = |sim: &Simulator| (0..3).filter(|&i| sim.state.class[i] != RequestClass::Unrevealed).count();
+        sim.run_epoch(0);
+        assert_eq!(seen(&sim), 0);
+        sim.run_epoch(1); // t = 300
+        assert_eq!(seen(&sim), 1);
+        sim.run_epoch(2); // t = 600
+        assert_eq!(seen(&sim), 2);
+        sim.run_epoch(3); // t = 900
+        assert_eq!(seen(&sim), 2);
+        sim.run_epoch(4); // t = 1 000
+        assert_eq!(seen(&sim), 3);
+        assert!(sim.state.class.iter().all(|c| *c != RequestClass::New && *c != RequestClass::Unrevealed));
+    }
+
+    #[test]
+    fn max_wait_is_read_from_the_file() {
+        let input = RawInput { requests: vec![vec![10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 900.0, 50.0, 0.0]], truck_vel: 1.0, truck_cap: 10.0, truck_num: 1, close: Some(1_000.0), max_wait: Some(123.0), ..Default::default() };
+        let sim = Simulator::new(&input, Method::GreedyPar, AlgoParams::default(), 1);
+        assert_eq!(sim.state.max_wait_time, 123.0);
+    }
+
     use super::*;
 
     // Kiểm vòng chân trời cuốn: hé lộ đúng lúc, mọi đơn được quyết định, và quy tắc cắt `E_h` cho xe tải đang chạy.
