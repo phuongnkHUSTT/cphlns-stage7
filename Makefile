@@ -1,28 +1,24 @@
-.PHONY: help build test clean dataset experiments
+.PHONY: help build test regress clean
 
 default: build
 
 help:
-	@echo "Mã nguồn"
-	@echo "  build          biên dịch bản release"
-	@echo "  test           chạy toàn bộ test"
-	@echo "  clean          xoá target/ của cargo"
-	@echo ""
-	@echo "Dữ liệu và thực nghiệm"
-	@echo "  dataset        sinh lại dataset/Calibration + dataset/Benchmark từ bộ nguồn"
-	@echo "  experiments    chạy giao thức thực nghiệm"
+	@echo "  build     biên dịch bản release (cargo build --release --locked)"
+	@echo "  test      unit test Rust + test đột biến của bộ kiểm tra lời giải"
+	@echo "  regress   so dấu vân tay hồi quy với v1.0"
+	@echo "  clean     xoá target/"
+	@echo "Thực nghiệm: python3 scripts/run_scenario.py scenarios/<tên>.toml (xem scenarios/README.md)"
 
 build:
-	cargo build --release
+	cargo build --release --locked
 
-test:
-	cargo test --release
+test: build
+	cargo test --release --locked
+	target/release/vrp --run dataset/Benchmark/50.20.3_r0.json method=full seed=1 iters=100 out=/tmp/_vrp_test_sol.json > /dev/null
+	python3 scripts/test_checker.py dataset/Benchmark/50.20.3_r0.json /tmp/_vrp_test_sol.json
+
+regress:
+	regress/run_regress.sh
 
 clean:
 	cargo clean
-
-dataset:
-	cargo run --release -- --gen-calibration benchreps=30
-
-experiments:
-	python3 scripts/run_experiments.py
