@@ -9,7 +9,7 @@
 //!   - nhánh chuẩn: phá huỷ `D_d` (`destroy.rs`) → sửa chữa `R_r` (`repair.rs`) → PAR-SP-R (`par.rs`);
 //! - ứng viên hoàn chỉnh của cả hai nhánh đi qua cùng một khối: `local_improve` (`localsearch.rs`),
 //!   chấp nhận theo SA, cập nhật `S^best`;
-//! - con trỏ toán tử `(d, r)` tiến một nấc khi thất bại, về đầu khi `S^best` cải thiện; `θ ← α·θ`.
+//! - con trỏ toán tử `(d, r)` tiến một nấc khi thất bại, về đầu khi `S^best` cải thiện; `θ = θ_0 · 0,01^p` với `p` là tỉ lệ ngân sách đã dùng (A1).
 //!
 //! Kiểu và hàm chính: `solve_epoch`, `Method` (ba phương pháp của Bảng 4), `EpochStats`, `RequestLevelSet` (tập `B`).
 
@@ -209,7 +209,9 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     let mut stop_reason: Option<StopReason> = None;
 
     // Dòng 2: `B ← {1, 2}`, `d ∼ Unif(B)`, `(r, n_stall, θ) ← (1, 0, θ_0)`.
-    let mut theta = AlgoParams::initial_temperature(best.incremental_profit(cont_cost));
+    // A1: θ_0 giữ riêng; nhiệt độ mỗi vòng tính lại theo tiến độ ngân sách (không còn hệ số α).
+    let theta0 = AlgoParams::initial_temperature(best.incremental_profit(cont_cost));
+    let mut theta = theta0;
     let mut b_set = RequestLevelSet::full();
     let mut d = b_set.pick(&mut rng);
     let mut r = 1usize;
@@ -340,7 +342,10 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             }
         }
         // Dòng 43: hạ nhiệt sau mỗi vòng lặp.
-        theta *= params.alpha;
+        theta = crate::config::cooling_temperature(
+            theta0,
+            crate::config::budget_progress(stats.iterations, params.max_iterations, started.elapsed().as_secs_f64(), params.epoch_time_limit),
+        );
     }
     stats.stop_reason = stop_reason.unwrap_or(if stats.iterations >= params.max_iterations { StopReason::Iterations } else { StopReason::Time });
     stats.seconds = started.elapsed().as_secs_f64();

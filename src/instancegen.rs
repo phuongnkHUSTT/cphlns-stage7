@@ -2,8 +2,7 @@
 //! Sinh bộ hiệu chỉnh `X1…X5` (cho Bảng 1–3) và bộ kiểm thử Benchmark (cho Bảng 4) từ các instance gốc.
 //! Chạy: `cargo run --release -- --gen-calibration [tw=… dod=… span=… vscale=… reps=… suffix=…]`.
 //!
-//! Vị trí trong luồng số liệu: đây là bước đầu tiên của `make dataset` / `run_experiments.py`; mọi CSV của
-//! `experiment.rs` đọc các tệp do mô-đun này ghi ra.
+//! Sinh bộ dữ liệu cũ của v1.0 (Calibration X1…X5, Benchmark) từ bộ gốc; benchmark chính thức của v1.1 dùng bộ sinh Solomon.
 //!
 //! Vì sao phải sinh lại: bộ gốc không dùng trực tiếp được. Cửa sổ quá hẹp khiến `|Q(S)|` chỉ 1–8 (nên `q̂ ≤ 2` với
 //! mọi `γ`), `WithTimeWindows3` thực chất là tĩnh (`t^rel = e_i / 10 000`), còn `WithTimeWindows` không có đơn nào
@@ -70,22 +69,8 @@ pub fn bench_dir(suffix: &str) -> String {
     format!("{}{}", BENCH_DIR, suffix)
 }
 
-/// Tên tệp của hiện thực hoá `rep`; nếu bộ không có hiện thực hoá (bộ gốc) thì trả về `{stem}.json`.
-pub fn realisation_file(dir: &str, stem: &str, rep: usize) -> String {
-    let tagged = format!("{}{}{}.json", stem, REALISATION_TAG, rep);
-    if std::path::Path::new(&format!("{}/{}", dir, tagged)).exists() {
-        tagged
-    } else {
-        format!("{}.json", stem)
-    }
-}
-
-/// Số hiện thực hoá có trên đĩa cho `stem` (đếm `_r0`, `_r1`, … liên tiếp); tối thiểu 1.
-pub fn realisation_count(dir: &str, stem: &str) -> usize {
-    (0..).take_while(|rep| std::path::Path::new(&format!("{}/{}{}{}.json", dir, stem, REALISATION_TAG, rep)).exists()).count().max(1)
-}
-
 /// Tên logic của instance: `100.20.1_r3.json` → `100.20.1`. Chỉ bỏ hậu tố khi sau `_r` toàn là chữ số.
+#[cfg(test)]
 pub fn instance_stem(filename: &str) -> &str {
     let base = filename.strip_suffix(".json").unwrap_or(filename);
     match base.rfind(REALISATION_TAG) {
@@ -125,7 +110,7 @@ pub struct GenParams {
     pub arrival_seed: u32,
     /// Hệ số nhân lên `v_i` đã ghi cứng (tác dụng như đổi `value_ratio`).
     pub value_scale: f64,
-    /// Chỉ dùng cho chẩn đoán (`--experiment diag part=data`): kẹp `t_i^rel` về `e_i` như bộ sinh cũ thay vì `ĉ_i`.
+    /// Chỉ dùng cho chẩn đoán: kẹp `t_i^rel` về `e_i` như bộ sinh cũ thay vì `ĉ_i`.
     /// Bộ chuẩn và mọi bảng độ nhạy luôn dùng `false`.
     pub clamp_to_opening: bool,
 }
@@ -190,11 +175,6 @@ pub fn generate(params: &GenParams, suffix: &str) -> Result<Vec<(String, usize)>
     let bench = GenParams { realisations: params.bench_realisations.unwrap_or(params.realisations), ..*params };
     out.extend(transform(BENCH_SOURCES, &bench_dir(suffix), false, &bench)?);
     Ok(out)
-}
-
-/// Biến đổi các nguồn `sources` (không phải bộ hiệu chỉnh hay bộ kiểm thử) vào `out_dir`, giữ tên gốc; dùng cho chẩn đoán.
-pub fn generate_sources(sources: &[(&str, &str)], out_dir: &str, params: &GenParams) -> Result<Vec<(String, usize)>, String> {
-    transform(sources, out_dir, false, params)
 }
 
 /// Biến đổi một danh sách nguồn vào `out_dir`. `rename_to_x` đổi tên thành `X1…X5` (bộ hiệu chỉnh); bộ kiểm thử giữ tên gốc.

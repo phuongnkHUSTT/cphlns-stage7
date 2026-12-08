@@ -1,5 +1,6 @@
 // Created by Nguyễn Tùng Dương on 24/05/2026.
-//! Bộ điều khiển chân trời cuốn: chạy lần lượt các thời điểm quyết định `t_h = hT/H`, `h = 0, …, H`.
+//! Bộ điều khiển chân trời cuốn: chạy lần lượt các thời điểm quyết định `0, Δ, 2Δ, …, T` (A3), hoặc lưới cũ `t_h = hT/H`
+//! khi instance không có `Δ`.
 //!
 //! Mỗi epoch (`run_epoch`): hé lộ đơn có `t^rel ≤ t_h` → cắt `E_h` khỏi kế hoạch (`split_lane`) → khoá cam kết
 //! nằm trong `E_h` → gọi `cphlns::solve_epoch` tìm `S^best` → chốt nhận/từ chối đơn mới (`finalize_admissions`).
@@ -7,7 +8,7 @@
 //!
 //! Bất biến `S^cont ∈ F(X_h)` được đếm khi chạy (`commitment_violations`, `continuation_repairs`, `split_failures`,
 //! in dòng `[BẤT BIẾN VỠ]`) vì bản `--release` bỏ `debug_assert!`; cả ba phải bằng 0.
-//! Đây là tầng ngoài cùng của luồng chạy ở mustread/guide.md, mục 3; được gọi từ `main::solve` và `experiment::run_one`.
+//! Đây là tầng ngoài cùng của luồng chạy ở mustread/guide.md, mục 3; được gọi từ `main::run_single`, `main::fingerprint` và `main::solve`.
 //! Đặc tả: Problem.pdf §1 (thời điểm quyết định, `E_h`, quy tắc khoá bất đối xứng xe tải/drone);
 //! luận văn Chương 2 mục "Thời điểm quyết định và trạng thái thực thi cố định", Chương 3 mục "Vòng lặp điều khiển".
 
@@ -168,12 +169,6 @@ impl Simulator {
             out[i] = 3 * rank / n.max(1);
         }
         out
-    }
-
-    /// Số yêu cầu do drone phục vụ và tổng giá trị của chúng trong lời giải hiện tại (cuối chân trời: toàn bộ kế hoạch đã chạy).
-    pub fn drone_service(&self) -> (usize, f64) {
-        let stops = self.state.drone_trips.iter().flatten().flat_map(|t| &t.stops);
-        stops.fold((0, 0.0), |(n, v), &r| (n + 1, v + self.state.requests[r].value))
     }
 
     /// `T`: trường `close` của instance; nếu thiếu thì lấy mốc muộn nhất trong dữ liệu (`ℓ_i` hoặc `t^rel`).

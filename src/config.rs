@@ -4,10 +4,11 @@
 //! - Bài toán: `L^W` (`MAX_WAIT_TIME`), kinh tế `c^m`, `δ^m` (`Economics`), luật sinh `v_i`, `s_i` cho tệp gốc
 //!   thiếu hai cột này (`SynthesisRule`). Đặc tả không cho các giá trị này; lựa chọn và cơ sở ở luận văn Chương 5,
 //!   mục "Các tham số dữ liệu còn để mở".
-//! - Thuật toán: `AlgoParams` (`γ`, `n_JCAR`, `n_anc`, `K`, `α`, `ε_P`, ngân sách mỗi epoch, `H`, trần vòng lặp).
-//!   `Default` là cấu hình pilot của Experiment.pdf; `calibrated()` là bộ đã chốt.
-//! - Khối `CALIBRATED_*` là nguồn chân lý của bộ tham số cuối cùng; `scripts/run_experiments.py` tự ghi lại khối này
-//!   sau Bảng 3. Tệp này được loại khỏi `git_rev` (xem `experiment::git_rev`) vì giao thức tự sửa nó.
+//! - Thuật toán: `AlgoParams` (`γ`, `n_JCAR`, `n_anc`, `K`, `ε_P`, ngân sách mỗi lần họp, `H`, trần vòng lặp, `Δ` ghi đè).
+//!   `Default` là cấu hình pilot của Experiment.pdf; `calibrated()` là bộ mặc định khi dòng lệnh không ghi đè.
+//! - Lịch nhiệt SA (A1): `cooling_temperature` theo tiến độ ngân sách `budget_progress`; không còn hệ số `α`.
+//! - Khối `CALIBRATED_*` của v1.0 được hiệu chỉnh khi SA gần như tắt (`α = 0,99`); v1.1 phải chạy lại Bảng 1–2.
+//!   Các kịch bản luôn ghi rõ `γ`, `n_JCAR`, `n_anc`, `K` nên không phụ thuộc vào khối này.
 
 use crate::common::{Request, Rng};
 
@@ -87,8 +88,6 @@ pub struct AlgoParams {
     pub n_anc: usize,
     /// `K`: số đối tác gần nhất (theo độ không tương đồng `ρ`) tối đa cho mỗi anchor.
     pub k_related: usize,
-    /// `α`: hệ số làm nguội của SA, `θ ← αθ` sau mỗi vòng lặp.
-    pub alpha: f64,
     /// `ε_P`: dung sai lợi nhuận; hai ứng viên chênh không quá `ε_P` coi là bằng nhau.
     pub eps_profit: f64,
     /// Ngân sách thời gian mỗi epoch (giây, theo đồng hồ thực, nên kết quả phụ thuộc máy).
@@ -107,7 +106,7 @@ pub struct AlgoParams {
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, alpha: 0.999, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None }
     }
 }
 
@@ -117,7 +116,6 @@ pub const CALIBRATED_GAMMA: f64 = 0.25;
 pub const CALIBRATED_N_JCAR: usize = 27;
 pub const CALIBRATED_N_ANC: usize = 8;
 pub const CALIBRATED_K: usize = 4;
-pub const CALIBRATED_ALPHA: f64 = 0.9900;
 
 impl AlgoParams {
     /// Bộ tham số cuối cùng của Full CP-HLNS (khác cấu hình pilot `Default`); dùng cho `--solve`, Bảng 4 và độ nhạy H.
@@ -127,7 +125,6 @@ impl AlgoParams {
             n_jcar: CALIBRATED_N_JCAR,
             n_anc: CALIBRATED_N_ANC,
             k_related: CALIBRATED_K,
-            alpha: CALIBRATED_ALPHA,
             ..Default::default()
         }
     }
@@ -137,6 +134,20 @@ impl AlgoParams {
     pub fn initial_temperature(initial_profit: f64) -> f64 {
         0.05 * f64::max(1.0, initial_profit.abs()) / f64::ln(2.0)
     }
+}
+
+/// A1: tỉ lệ ngân sách đã dùng `p = min{1, max(p_iter, p_time)}`, với `p_iter = t / N` khi `N` hữu hạn và
+/// `p_time = thời gian đã chạy / giới hạn thời gian` khi giới hạn hữu hạn (ngược lại mỗi tỉ lệ bằng 0).
+pub fn budget_progress(iterations: usize, max_iterations: usize, elapsed: f64, time_limit: f64) -> f64 {
+    let by_iter = if max_iterations == usize::MAX || max_iterations == 0 { 0.0 } else { iterations as f64 / max_iterations as f64 };
+    let by_time = if time_limit.is_finite() && time_limit > 0.0 { elapsed / time_limit } else { 0.0 };
+    f64::min(1.0, f64::max(by_iter, by_time))
+}
+
+/// A1: lịch giảm nhiệt theo tiến độ ngân sách, `θ = θ_0 · 0,01^p`: bằng `θ_0` lúc đầu, `0,1 θ_0` ở nửa ngân sách,
+/// `0,01 θ_0` khi hết ngân sách, bất kể máy nhanh hay chậm. Thay cho hệ số `α` cố định của v1.0.
+pub fn cooling_temperature(theta0: f64, progress: f64) -> f64 {
+    theta0 * 0.01f64.powf(progress.clamp(0.0, 1.0))
 }
 
 #[cfg(test)]
@@ -162,8 +173,7 @@ mod tests {
         assert_ne!((p.gamma, p.n_jcar, p.n_anc, p.k_related), (c.gamma, c.n_jcar, c.n_anc, c.k_related));
     }
 
-    /// Giá trị phải nằm trên các lưới Experiment.pdf quy định, riêng ba lưới đã mở rộng (lệch có ghi chú so với đặc tả, xem
-    /// `scripts/run_experiments.py`): `γ` tới 0,35 ở Bảng 1, `K` thêm 1 ở Bảng 2, `α` thêm 0,95 và 0,97 ở Bảng 3.
+    /// Giá trị phải nằm trên các lưới Experiment.pdf quy định (lưới `γ` mở rộng tới 0,35, `K` thêm 1 như ở v1.0).
     #[test]
     fn calibrated_values_lie_on_the_prescribed_grids() {
         let p = AlgoParams::calibrated();
@@ -171,6 +181,23 @@ mod tests {
         assert!([9, 18, 27].contains(&p.n_jcar));
         assert!([4, 8, 12].contains(&p.n_anc));
         assert!([1, 2, 4, 6].contains(&p.k_related));
-        assert!([0.95, 0.97, 0.990, 0.995, 0.999, 0.9995].contains(&p.alpha));
+    }
+
+    #[test]
+    fn cooling_reaches_ten_and_one_percent_at_half_and_full_budget() {
+        let t0 = 123.0;
+        assert!((cooling_temperature(t0, 0.0) - t0).abs() < 1e-12);
+        assert!((cooling_temperature(t0, 0.5) - 0.1 * t0).abs() < 1e-12);
+        assert!((cooling_temperature(t0, 1.0) - 0.01 * t0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn progress_follows_whichever_budget_is_finite_and_takes_the_larger() {
+        assert_eq!(budget_progress(500, 1_000, 0.0, f64::INFINITY), 0.5);
+        // N vô hạn: nhiệt độ vẫn giảm theo thời gian, không đứng yên
+        assert_eq!(budget_progress(500, usize::MAX, 0.1, 0.2), 0.5);
+        assert_eq!(budget_progress(900, 1_000, 0.1, 0.2), 0.9);
+        assert_eq!(budget_progress(2_000, 1_000, 0.0, f64::INFINITY), 1.0);
+        assert_eq!(budget_progress(10, usize::MAX, 1.0, f64::INFINITY), 0.0);
     }
 }

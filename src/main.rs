@@ -1,13 +1,13 @@
 #![recursion_limit = "512"]
 // Created by Nguyễn Tùng Dương on 24/05/2026.
-//! Điểm vào của chương trình. Ba chế độ dòng lệnh:
-//!   `--solve <tệp>`                      giải một instance bằng ba phương pháp, in lợi nhuận và lộ trình từng xe
-//!   `--experiment <bảng> [khoá=giá trị]`  chạy một bước của giao thức Experiment.pdf, ghi `experiments/*.csv`
-//!   `--gen-calibration [khoá=giá trị]`    sinh bộ dữ liệu Calibration (X1…X5) và Benchmark từ bộ gốc
+//! Điểm vào của chương trình (v1.1). Các chế độ dòng lệnh:
+//!   `--run <tệp> [khoá=giá trị]`          một lần chạy cho bộ chạy kịch bản: in một dòng JSON số đo, `out=` xuất lời giải
+//!   `--fingerprint <tệp> [khoá=giá trị]`  dấu vân tay hồi quy (số vòng cố định)
+//!   `--solve <tệp>`                       giải bằng ba phương pháp và in lộ trình (xem nhanh)
+//!   `--gen-calibration [khoá=giá trị]`    sinh bộ dữ liệu Calibration (X1…X5) và Benchmark cũ từ bộ gốc
 //!
-//! Tệp này chỉ đọc tham số và chuyển tiếp: `--solve` → `simulator::Simulator::run`, `--experiment` → các hàm của
-//! `experiment`, `--gen-calibration` → `instancegen::generate`. Danh sách khoá đầy đủ nằm trong `usage`.
-//! Giao thức đầy đủ (pilot → nhiễu → Bảng 1–4 → độ nhạy) do `scripts/run_experiments.py` gọi lần lượt.
+//! Giao thức thực nghiệm chính thức chạy qua `scripts/run_scenario.py` (kịch bản cố định, bộ kiểm tra độc lập,
+//! CSV có trạng thái); chế độ `--experiment` của v1.0 (ngân sách đồng hồ, quét α) đã bỏ, xem tag `v1.0`.
 
 mod common;
 mod config;
@@ -15,7 +15,6 @@ mod convert;
 mod deadline;
 mod cphlns;
 mod epoch;
-mod experiment;
 mod insertion;
 mod instancegen;
 mod simulator;
@@ -51,32 +50,16 @@ fn usage() {
         "\
 Bài toán lấy hàng động về depot với xe tải và drone độc lập — CP-HLNS (Rust)
 
-  --solve <tệp.json> [epoch=0.2 epochs=40 seed=42]
-        Giải một instance bằng Greedy-PAR, CP-HLNS-Std, Full CP-HLNS; in lộ trình.
+  --run <tệp.json> method=greedy|std|full seed=N (iters=N | time=GIÂY) [delta=GIÂY gamma= njcar= nanc= k= epochs=H out=lời_giải.json]
+        Một lần chạy. iters= ngân sách số vòng lặp tối đa mỗi lần họp (Fixed-Iteration); time= giới hạn thời gian mỗi lần họp
+        (Fixed-Time). delta= ghi đè Δ của tệp; tệp không có Δ thì dùng lưới cũ t_h = hT/H (epochs=H, mặc định 40).
+        In một dòng JSON số đo; out= ghi lời giải đầy đủ cho scripts/check_solution.py.
 
-  --experiment pilot  [epoch= epochs= iters=]           Đo N_ref, đề xuất α
-  --experiment noise  [alpha= reps=10]                  Cấu hình tâm Bảng 1 chạy reps lần: đo nhiễu lặp lại
-  --experiment table1 [alpha= gammas=0.25,0.30 ...]     γ × n_JCAR
-  --experiment table2 [gamma= njcar= alpha= ks=1,2,4,6 ...]  n_anc × K
-  --experiment table3 [gamma= njcar= nanc= k= alphas=0.95,0.97,... ...]  α
-  --experiment table4 [pergroup=3 methods=greedy,std,full]
-                                                        So sánh ba phương pháp (mặc định preset=calibrated); methods= thêm
-                                                        biến thể đo (ablation, không thuộc đặc tả): greedyls (Greedy-PAR + LS),
-                                                        fullnosa (Full không SA), fullpars (Full với PAR-S, n_anc = 0),
-                                                        stdtuned (Std với stdgamma= stdalpha= hiệu chỉnh riêng)
-  --experiment stdtune [gammas=0.20,0.25,0.30,0.35 alphas=0.99,0.9995]
-                                                        Hiệu chỉnh γ × α riêng cho Std trên bộ hiệu chỉnh (preset=calibrated)
-  --experiment hsens  [hs=10,20,40,80,160 runs=3 total=]
-                                                        Độ nhạy theo H (mặc định preset=calibrated); total=8.2 cố định tổng
-                                                        ngân sách: mỗi epoch được total/(H+1) giây
-  --experiment diagnose set= file= [gamma= epochs=]     Chẩn đoán một lần chạy
-  --experiment diag   [part=all|data|don_bay|goc|nguon_nho alpha= step=140]
-                                                        Số đo chẩn đoán của luận văn → experiments/diag_*.csv
-      Khoá chung: epoch= (ngân sách mỗi epoch, s) epochs= (H) runs= (R)
-                  iters= (trần vòng lặp, tái lập bit-chính-xác) preset=pilot|calibrated (mặc định pilot,
-                  riêng table4/hsens mặc định calibrated)
-                  suffix=_dod0.5 (bộ dữ liệu) out=table4_dod0.5 (tên CSV)
-      Bảng độ nhạy phải dùng cặp suffix= + out= để không ghi đè bộ chuẩn.
+  --fingerprint <tệp.json> method=greedy|std|full [iters=200 seed=42 epochs=40]
+        Dấu vân tay hồi quy: lợi nhuận, lớp từng yêu cầu và toàn bộ lộ trình (một dòng JSON).
+
+  --solve <tệp.json> [epoch=0.2 epochs=40 seed=42]
+        Giải bằng Greedy-PAR, CP-HLNS-Std, Full CP-HLNS (ngân sách đồng hồ, chỉ để xem nhanh); in lộ trình.
 
   --gen-calibration [tw=3.0 fleet=1.0 dod=0.9 span=0.9 reps=10 benchreps= vscale=1.0 suffix= clamp=e]
         Sinh X1…X5 và bộ Benchmark; suffix= ghi ra thư mục riêng; clamp=e dùng phép kẹp cũ theo e_i (chỉ để chẩn đoán);
@@ -329,57 +312,6 @@ fn main() {
                     println!("  {}  ({} khách)", name, n);
                 }
             })
-        }
-        "--experiment" => {
-            let table = argv.get(2).unwrap_or_else(|| fail("cần tên bảng: pilot | noise | table1 | table2 | table3 | table4 | stdtune | hsens | diagnose | diag"));
-            // Bảng 4 và khảo sát độ nhạy theo H đánh giá phương pháp cuối cùng, nên mặc định dùng bộ tham số đã hiệu chỉnh.
-            let default_preset = if matches!(table.as_str(), "table4" | "hsens" | "stdtune") { "calibrated" } else { "pilot" };
-            let base = match args.str("preset").unwrap_or(default_preset) {
-                "calibrated" => config::AlgoParams::calibrated(),
-                "pilot" => config::AlgoParams::default(),
-                other => fail(format!("preset không hợp lệ: {}", other)),
-            };
-            // Tham số chung của giao thức (ngân sách, số epoch, số lần chạy, trần vòng lặp, bộ dữ liệu, tên CSV).
-            let proto = experiment::Protocol {
-                epoch_limit: args.f64("epoch", 0.2),
-                epochs: args.usize("epochs", 40),
-                runs: args.usize("runs", experiment::RUNS_PER_CONFIG),
-                max_iterations: args.usize("iters", usize::MAX),
-                suffix: args.str("suffix").unwrap_or("").to_string(),
-                out: args.str("out").map(str::to_string),
-            };
-            // Tham số thuật toán: lấy từ preset rồi ghi đè bằng các khoá có mặt trên dòng lệnh.
-            let params = config::AlgoParams {
-                gamma: args.f64("gamma", base.gamma),
-                n_jcar: args.usize("njcar", base.n_jcar),
-                n_anc: args.usize("nanc", base.n_anc),
-                k_related: args.usize("k", base.k_related),
-                alpha: args.f64("alpha", base.alpha),
-                epoch_time_limit: proto.epoch_limit,
-                epochs: proto.epochs,
-                ..base
-            };
-            let list = |key: &str, default: &str| -> Vec<f64> { args.str(key).unwrap_or(default).split(',').filter_map(|x| x.parse().ok()).collect() };
-            match table.as_str() {
-                "pilot" => experiment::pilot(&proto),
-                "noise" => experiment::noise(params.alpha, args.usize("reps", experiment::NOISE_REPS), &proto),
-                "table1" => experiment::table1(params.alpha, &proto, &list("gammas", "")),
-                "table2" => experiment::table2(params.gamma, params.n_jcar, params.alpha, &proto, &list("ks", "").iter().map(|&k| k as usize).collect::<Vec<_>>()),
-                "table3" => experiment::table3(params.gamma, params.n_jcar, params.n_anc, params.k_related, &proto, &list("alphas", "")),
-                "table4" => {
-                    let names: Vec<&str> = args.str("methods").unwrap_or("greedy,std,full").split(',').collect();
-                    let std_tuned = (args.f64("stdgamma", params.gamma), args.f64("stdalpha", params.alpha));
-                    experiment::bench_variants(&names, &params, std_tuned).and_then(|v| experiment::table4(&v, args.usize("pergroup", 3), &proto))
-                }
-                "stdtune" => experiment::stdtune(&params, &list("gammas", "0.20,0.25,0.30,0.35"), &list("alphas", "0.99,0.9995"), &proto),
-                "hsens" => {
-                    let hs: Vec<usize> = list("hs", "10,20,40,80,160").into_iter().map(|h| h as usize).collect();
-                    experiment::hsens(&params, args.usize("pergroup", 3), &hs, args.f64("total", 0.0), &proto)
-                }
-                "diag" => experiment::diag(args.str("part").unwrap_or("all"), params.alpha, args.f64("step", 140.0), &proto),
-                "diagnose" => experiment::diagnose(args.str("set").unwrap_or("Calibration"), args.str("file").unwrap_or("X5_r0.json"), &params),
-                other => fail(format!("bảng không hợp lệ: {}", other)),
-            }
         }
         "--help" | "-h" => {
             usage();
