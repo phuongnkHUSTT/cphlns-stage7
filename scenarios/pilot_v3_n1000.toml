@@ -13,5 +13,27 @@ n_jcar = 27
 n_anc = 8
 k = 4
 
-# CHƯA GHIM: chép 6 tệp pilot V3 vào dataset/pilot_v3/ rồi chạy
-#   python3 scripts/pin_instances.py dataset/pilot_v3 >> scenarios/pilot_v3_n1000.toml
+[[instances]]
+path = "dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "f32646477f8179adf0e2d12ecd59a10bce6195344ec18734a19be06ebda1054c"
+
+[[instances]]
+path = "dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "ad1538bc591181ead9aa03d24aac47c2ad37ca15015f659a9b54f3099113cd05"
+
+[[instances]]
+path = "dataset/pilot_v3/R101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "b06711bab51c1f8035232212e09191134c552742f1348939da1a71c3f36e5834"
+
+[[instances]]
+path = "dataset/pilot_v3/R201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "18a176aee09ce8b7277ebf759e58631be9a4ab210fe7976f4769685abf4962bf"
+
+[[instances]]
+path = "dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "8eb5581809d3d32daad9bba5300722f1aa24e9eea2cdb26c4f69338bcb79e118"
+
+[[instances]]
+path = "dataset/pilot_v3/RC201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "79d3e4d437312d45121acb328d7f55849ce73878db65c851d5d32e2b8641aaab"
+

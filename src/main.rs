@@ -55,6 +55,9 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         (Fixed-Time). delta= ghi đè Δ của tệp; tệp không có Δ thì dùng lưới cũ t_h = hT/H (epochs=H, mặc định 40).
         In một dòng JSON số đo; out= ghi lời giải đầy đủ cho scripts/check_solution.py.
 
+  --convert <tệp.json> [out=tệp_ra.json]
+        In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
+
   --fingerprint <tệp.json> method=greedy|std|full [iters=200 seed=42 epochs=40]
         Dấu vân tay hồi quy: lợi nhuận, lớp từng yêu cầu và toàn bộ lộ trình (một dòng JSON).
 
@@ -280,6 +283,20 @@ fn main() {
     let result = match argv[1].as_str() {
         "--run" => match argv.get(2) {
             Some(path) => run_single(path, &args),
+            None => fail("cần đường dẫn tệp instance"),
+        },
+        // A5: in `RawInput` sau chuyển đổi (để đối chiếu với adapter cũ); `out=` ghi ra tệp.
+        "--convert" => match argv.get(2) {
+            Some(path) => convert::load_input(path).and_then(|d| {
+                let text = serde_json::to_string(&d).map_err(|e| e.to_string())?;
+                match args.str("out") {
+                    Some(out) => std::fs::write(out, text + "\n").map_err(|e| format!("{}: {}", out, e)),
+                    None => {
+                        println!("{}", text);
+                        Ok(())
+                    }
+                }
+            }),
             None => fail("cần đường dẫn tệp instance"),
         },
         "--fingerprint" => match argv.get(2) {
