@@ -79,6 +79,29 @@ sai checksum, ghi mọi lần chạy kể cả lần lỗi, và `make_report.py`
 - **Pilot V3, N = 1 000, 3 seed (`scenarios/pilot_v3_n1000.toml`):** 54/54 lần chạy `ok`, bộ kiểm tra đọc trực tiếp
   `dataset/pilot_v3` (bản sao của `v3_original`, checksum khớp tệp bàn giao).
 
+### Sửa sau đợt kiểm tra độc lập (08/12/2026, v1.1-rc2)
+
+Đồng nghiệp tái hiện được hai lời giải sai mà bộ kiểm tra cũ vẫn cho qua: mô phỏng dừng trước T (bỏ sót đơn xuất hiện sau
+lần họp cuối được xuất ra), và một xe tải vật lý khai báo thành hai làn cùng chỉ số chạy hai chuyến đồng thời.
+
+- **A6:** bộ kiểm tra tự dựng lưới quyết định kỳ vọng từ T và Δ (hoặc H của lưới cũ; Δ ghi đè truyền bằng `--delta`) và đối
+  chiếu từng mốc; mọi đơn có `t^rel <= T` phải được quyết định đúng ở mốc kỳ vọng đầu tiên. Mỗi (loại xe, chỉ số) phải hợp lệ
+  và xuất hiện đúng một lần trong mỗi kế hoạch. Giờ đến = giờ rời điểm trước + d/v; phần dư của chuyến bị tách không rời
+  điểm tách trước khi phục vụ xong; giờ về kho = giờ rời điểm cuối + d/v; chuyến drone không được tách. Phần đã khoá tại
+  lần họp kế tiếp (điểm dừng, giờ khởi hành, giờ đến, giờ phục vụ, giờ về kho nếu cả chuyến đã khoá) phải giữ nguyên ở
+  **kế hoạch lần họp kế tiếp** và ở lời giải cuối; lời giải cuối phải trùng kế hoạch lần họp cuối. Bắt buộc có đủ
+  value/cost/profit; `source_ids` phải khớp ID trong tệp gốc. Thêm 11 ca đột biến (tổng 23); đạt 23/23 trên cả 6 pilot V3
+  và 21/21 trên một instance RawInput cũ.
+- **A7:** test JCAR quay lui nhiều lần (≥ 2, 10 seed), hết điểm quay lui (trả `None`), hết hạn chót (trả `None`, ghi
+  `jcar`), và giữ nguyên lời giải đầu vào khi thất bại; test một chuyến xe tải bị tách qua ít nhất 4 lần họp (mảnh nối liền,
+  giờ đã thực thi giữ nguyên, mỗi khách phục vụ đúng một lần). `cargo test --locked`: 126/126 ở cả debug và release.
+- **A8:** `--resume` chỉ dùng lại kết quả khi khoá khớp (git revision, SHA-256 của `vrp` và của bộ kiểm tra, checksum
+  instance, tham số, ngân sách, phương pháp, seed); kết quả lệch khoá bị bỏ và chạy lại. Ngân sách ghi đè được theo từng
+  cấu hình. Hồi quy đối chiếu theo danh tính lần chạy (instance, phương pháp, seed, iters, H) và báo lần chạy thiếu/thừa.
+  Kịch bản `pilot_v3_nsweep.toml` (N = 500, 1 000, 2 000, 5 000).
+- **Đối chiếu:** bộ kiểm tra mới chấp nhận cả 54 lời giải của lần pilot trước; chạy lại pilot N = 1 000 cho 54/54 lần chạy
+  trùng lợi nhuận và số vòng với lần trước (mã thuật toán không đổi).
+
 ### Đã bỏ
 
 - `src/experiment.rs`, `scripts/run_experiments.py`, `scripts/make_tables.py` (giao thức cũ theo đồng hồ, quét α).
