@@ -64,6 +64,21 @@ lý do dừng (`iterations`, `time`, `no_destroy`, `greedy`), thời gian, số 
 viên, JCAR, danh sách nhận/từ chối. Bộ chạy kịch bản từ chối chạy khi mã nguồn có thay đổi chưa commit hoặc instance
 sai checksum, ghi mọi lần chạy kể cả lần lỗi, và `make_report.py` không cho công bố khi có lần chạy lỗi.
 
+### Nghiệm thu A5 và pilot V3 (08/12/2026)
+
+- **Chuyển đổi:** `vrp --convert` trên 6 tệp `v3_original` cho `RawInput` trùng từng giá trị với 6 tệp `converted` của
+  adapter cũ, cộng thêm hai trường `decision_interval = 300` và `max_wait = 3 600` mà adapter cũ không xuất.
+- **Hành vi:** v1.0 chạy trên tệp `converted` với lưới cũ H = 48 và v1.1 (trước A1) chạy trên tệp `v3_original` với
+  Δ = 300 cho kết quả giống hệt trên 18/18 lần chạy (6 instance × 3 phương pháp, iters=200): cùng lợi nhuận, cùng lớp
+  từng yêu cầu, cùng mọi lộ trình.
+- **Nhiệt SA:** ở N = 1 000, v1.1 trùng từng chữ số với v1.0 dùng `α = 0,01^(1/1000)` (cấu hình của 72 lần chạy pilot
+  ngân sách) trên 6/6 instance (Full, seed 1). Lịch mới chính là `θ_0 · α^t` của cấu hình đó khi chạy theo số vòng.
+- **Kho khác gốc, Δ và L^W khác mặc định, ID không liên tiếp:** biến thể R101 dịch toàn bộ toạ độ và kho (+1000,5; −500,25),
+  Δ = 600, L^W = 1 800, ID = 7·id + 3 cho cùng lợi nhuận với bản không dịch; ID gốc được giữ trong lời giải xuất ra;
+  bộ kiểm tra đọc tệp gốc (có kho khác gốc) không báo lỗi.
+- **Pilot V3, N = 1 000, 3 seed (`scenarios/pilot_v3_n1000.toml`):** 54/54 lần chạy `ok`, bộ kiểm tra đọc trực tiếp
+  `dataset/pilot_v3` (bản sao của `v3_original`, checksum khớp tệp bàn giao).
+
 ### Đã bỏ
 
 - `src/experiment.rs`, `scripts/run_experiments.py`, `scripts/make_tables.py` (giao thức cũ theo đồng hồ, quét α).
