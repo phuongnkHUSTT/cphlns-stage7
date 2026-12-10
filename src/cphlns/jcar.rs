@@ -12,6 +12,12 @@
 //! 4. kết thúc bằng PAR-SP-R trên lời giải đã hoàn chỉnh.
 //!
 //! Trả `None` khi thất bại; `solve_epoch` vẫn đặt lại con trỏ toán tử và `n_stall` dù thành công hay không.
+//!
+//! Nhóm B (bật bằng `AlgoParams::jcar_variant`, mặc định tắt = Algorithm 4 nguyên bản):
+//! - B6 `target_first`: thử chèn `j*` trước (ngay sau bước gỡ và ở mỗi bước không gấp);
+//! - B7 `top_k`: thử tối đa `k` đơn mới theo thứ tự PAR thay vì chỉ đơn tốt nhất;
+//! - B8 `pairs`: ứng viên chèn xen kẽ gồm cả cặp của PAR-SP-R.
+//! Mọi lần chèn đơn mới (kể cả `j*` và cặp) đều kèm điểm quay lui; quay lui cấm cả nhóm vừa chèn. Lập luận dừng giữ nguyên.
 
 use super::par;
 use crate::common::dissim::Relatedness;
@@ -98,9 +104,16 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
     // làm U^com thay đổi; veto phải sống qua bước đó thì mới ngăn được việc thử lại ngay lập tức.) `veto.1` là `U^com` lúc đặt veto.
     // Tính dừng: dãy (|U^com| tại mỗi điểm quay lui, |U^com| hiện tại) giảm chặt theo thứ tự từ điển (một dãy kéo dài thêm được coi
     // là nhỏ hơn) và có độ dài không quá |U^new| + 1.
-    let mut checkpoints: Vec<(VRPState, usize)> = Vec::new();
+    let mut checkpoints: Vec<(VRPState, Vec<usize>)> = Vec::new();
     let mut veto: (HashSet<usize>, Vec<usize>) = (HashSet::new(), Vec::new());
-    loop {
+    let variant = params.jcar_variant;
+    // B6: thử chèn `j*` ngay sau bước gỡ, trước mọi cam kết (kèm điểm quay lui).
+    if variant.target_first {
+        if let Some(probe) = try_insert_target(&work, target, &veto.0, params) {
+            checkpoints.push((std::mem::replace(&mut work, probe), vec![target]));
+        }
+    }
+    'outer: loop {
         // A2: hết giờ thì huỷ lần gọi JCAR này.
         if crate::deadline::expired("jcar") {
             return None;
@@ -116,14 +129,14 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
         if counts.contains(&0) {
             // Dòng 5–11: có cam kết hết chỗ. Quay lui lần chèn đơn mới gần nhất (không còn điểm quay lui thì thất bại), cấm xét lại
             // đơn đó, rồi ép chèn một cam kết theo luật `R3` vào vị trí rẻ nhất của nó.
-            let (saved, req) = checkpoints.pop()?;
+            let (saved, reqs) = checkpoints.pop()?;
             *rollbacks += 1;
             work = saved;
             let pending = work.unassigned_committed();
             if veto.1 != pending {
                 veto.0.clear();
             }
-            veto.0.insert(req);
+            veto.0.extend(reqs);
             let counts: Vec<usize> = pending.iter().map(|&i| feasible_positions(&work, i).len()).collect();
             let k = min_alternative(&counts, rng)?;
             if !insert_cheapest(&mut work, pending[k]) {
@@ -143,13 +156,35 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
         // (kèm một điểm quay lui) nếu có lãi vượt `ε_P` và sau khi chèn mọi cam kết còn lại vẫn còn chỗ; ngược lại chèn cam kết.
         // Lưu ý: cam kết được chọn (rút một số từ `rng`) trước khi xét đơn mới, kể cả khi rốt cuộc chèn đơn mới.
         let commitment = pending[min_alternative(&counts, rng)?];
-        if let Some((new_req, pos, profit)) = par::best_single_admission(&work, params, &veto.0) {
-            if profit > params.eps_profit {
-                let mut probe = work.clone();
-                if apply(&mut probe, new_req, &pos) && all_commitments_still_placeable(&probe) {
-                    probe.admission[new_req] = Admission::Single;
-                    checkpoints.push((std::mem::replace(&mut work, probe), new_req));
+        if variant.is_original() {
+            if let Some((new_req, pos, profit)) = par::best_single_admission(&work, params, &veto.0) {
+                if profit > params.eps_profit {
+                    let mut probe = work.clone();
+                    if apply(&mut probe, new_req, &pos) && all_commitments_still_placeable(&probe) {
+                        probe.admission[new_req] = Admission::Single;
+                        checkpoints.push((std::mem::replace(&mut work, probe), vec![new_req]));
+                        continue;
+                    }
+                }
+            }
+        } else {
+            // B6: `j*` (nếu chưa chèn và chưa bị cấm) được thử trước mọi đơn mới khác.
+            if variant.target_first {
+                if let Some(probe) = try_insert_target(&work, target, &veto.0, params) {
+                    checkpoints.push((std::mem::replace(&mut work, probe), vec![target]));
                     continue;
+                }
+            }
+            // B7, B8: thử lần lượt tối đa `top_k` ứng viên theo thứ tự PAR (đơn lẻ, và cặp nếu bật B8); ứng viên đầu tiên có lãi
+            // mà sau khi chèn mọi cam kết còn chỗ thì được chèn (kèm một điểm quay lui cấm cả nhóm nếu phải quay lui).
+            for cand in par::ranked_admissions(&work, rel, params, &veto.0, variant.top_k.max(1), variant.pairs) {
+                if cand.marginal_profit <= params.eps_profit {
+                    continue;
+                }
+                let mut probe = work.clone();
+                if cand.apply(&mut probe) && all_commitments_still_placeable(&probe) {
+                    checkpoints.push((std::mem::replace(&mut work, probe), cand.members()));
+                    continue 'outer;
                 }
             }
         }
@@ -183,6 +218,26 @@ fn min_alternative(counts: &[usize], rng: &mut Rng) -> Option<usize> {
     let min = counts.iter().copied().filter(|&n| n > 0).min()?;
     let tied: Vec<usize> = (0..counts.len()).filter(|&k| counts[k] == min).collect();
     Some(tied[rng.randint(tied.len())])
+}
+
+/// B6: chèn thử đơn mục tiêu `target` (nếu chưa chèn, còn là đơn mới và không bị cấm) vào lần lượt các vị trí từ rẻ nhất; trả bản
+/// sao đã chèn ở vị trí đầu tiên có lãi vượt `ε_P` mà mọi cam kết chưa chèn vẫn còn chỗ, hoặc `None`.
+fn try_insert_target(work: &VRPState, target: usize, veto: &HashSet<usize>, params: &AlgoParams) -> Option<VRPState> {
+    if work.class[target] != RequestClass::New || work.is_served(target) || veto.contains(&target) {
+        return None;
+    }
+    let value = work.requests[target].value;
+    for pos in feasible_positions(work, target) {
+        if value - pos.delta_cost <= params.eps_profit {
+            break;
+        }
+        let mut probe = work.clone();
+        if apply(&mut probe, target, &pos) && all_commitments_still_placeable(&probe) {
+            probe.admission[target] = Admission::Single;
+            return Some(probe);
+        }
+    }
+    None
 }
 
 /// Mọi cam kết chưa chèn vẫn còn ít nhất một vị trí khả thi (điều kiện để chèn đơn mới trước, dòng 17).
@@ -387,6 +442,93 @@ mod tests {
         assert!(jcar(&st, &rel, &params(), &mut Rng::new(3), &mut 0).is_none());
         assert_eq!(crate::deadline::tripped(), Some("jcar"));
         assert_eq!(lanes(&st), before);
+    }
+
+    /// Hai cam kết A (x = 10), B (x = −10) mỗi đơn một mình trên một xe; hai đơn mới N1 (giá trị 1 000, xa, lãi 100) và N2
+    /// (giá trị 600, gần, lãi 570), mỗi đơn nặng bằng cả sức chứa xe nên đều bị chặn. Chi phí 30 trên một đơn vị quãng đường.
+    fn competing_targets_state() -> VRPState {
+        let input = RawInput {
+            requests: vec![
+                vec![10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 50.0, 0.0],
+                vec![-10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 50.0, 0.0],
+                vec![0.0, 15.0, 2.0, 0.0, 0.0, 0.0, 1e6, 1_000.0, 0.0],
+                vec![0.0, -0.5, 2.0, 0.0, 0.0, 0.0, 1e6, 600.0, 0.0],
+            ],
+            truck_vel: 1.0,
+            truck_cap: 2.0,
+            truck_num: 2,
+            close: Some(45.0),
+            truck_cost_coeff: Some(30.0),
+            ..Default::default()
+        };
+        let mut st = VRPState::new(&input, f64::INFINITY);
+        st.current_time = 0.0;
+        for (req, truck) in [(0usize, 0usize), (1, 1)] {
+            let pos = feasible_positions(&st, req).into_iter().find(|p| p.vehicle_idx == truck).unwrap();
+            assert!(apply(&mut st, req, &pos));
+        }
+        st.class[0] = RequestClass::Flexible;
+        st.class[1] = RequestClass::Flexible;
+        st.class[2] = RequestClass::New;
+        st.class[3] = RequestClass::New;
+        st
+    }
+
+    /// B6: đơn mục tiêu là N1 (bị chặn, giá trị cao nhất). Bản gốc chèn N2 trước vì N2 có lãi biên cao hơn, nên N1 không còn chỗ;
+    /// bản ưu tiên `j*` nhận được N1. Cả hai đều phủ đủ cam kết.
+    #[test]
+    fn target_first_admits_the_blocked_target_that_the_original_misses() {
+        let st = competing_targets_state();
+        assert!(feasible_positions(&st, 2).is_empty() && feasible_positions(&st, 3).is_empty());
+        let rel = Relatedness::build(&st);
+        let base = AlgoParams { gamma: 1.0, ..params() };
+        let original = jcar(&st, &rel, &base, &mut Rng::new(1), &mut 0).expect("bản gốc phải thành công");
+        assert!(original.is_served(0) && original.is_served(1));
+        assert!(original.is_served(3) && !original.is_served(2), "bản gốc chèn N2 (lãi biên cao hơn), bỏ lỡ N1");
+        let b6 = AlgoParams { jcar_variant: crate::config::JcarVariant { target_first: true, ..Default::default() }, ..base };
+        let improved = jcar(&st, &rel, &b6, &mut Rng::new(1), &mut 0).expect("B6 phải thành công");
+        assert!(improved.is_complete() && improved.validate_global());
+        assert!(improved.is_served(0) && improved.is_served(1));
+        assert!(improved.is_served(2), "B6 phải nhận đơn mục tiêu N1");
+    }
+
+    /// Nhóm B: mọi tổ hợp biến thể đều trả lời giải phủ đủ cam kết, không trùng, khả thi, trên cả bốn ca dựng sẵn và nhiều seed.
+    #[test]
+    fn every_variant_keeps_every_commitment() {
+        use crate::config::JcarVariant;
+        let variants = [
+            JcarVariant::default(),
+            JcarVariant { target_first: true, ..Default::default() },
+            JcarVariant { top_k: 3, ..Default::default() },
+            JcarVariant { pairs: true, ..Default::default() },
+            JcarVariant { target_first: true, top_k: 3, pairs: true },
+        ];
+        let states = [two_truck_state(1.0), two_truck_state(2.0), three_truck_state(), competing_targets_state()];
+        for st in &states {
+            let rel = Relatedness::build(st);
+            let committed: Vec<usize> = (0..st.requests.len()).filter(|&i| st.class[i] == RequestClass::Flexible).collect();
+            for v in variants {
+                for seed in 0..5 {
+                    let p = AlgoParams { gamma: 1.0, jcar_variant: v, ..params() };
+                    if let Some(r) = jcar(st, &rel, &p, &mut Rng::new(seed), &mut 0) {
+                        assert!(r.is_complete() && r.has_unique_assignments() && r.validate_global(), "{:?}", v);
+                        assert!(committed.iter().all(|&c| r.is_served(c)), "{:?}", v);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ablation `jcar_enabled = false`: Full không bao giờ gọi JCAR.
+    #[test]
+    fn disabling_jcar_means_no_jcar_calls() {
+        let st = two_truck_state(1.0);
+        let p = AlgoParams { jcar_enabled: false, n_jcar: 1, max_iterations: 50, epoch_time_limit: f64::INFINITY, ..params() };
+        let (_, stats) = crate::cphlns::solve_epoch(&st, &p, crate::cphlns::Method::Full, 1);
+        assert_eq!(stats.jcar_invocations, 0);
+        let p_on = AlgoParams { jcar_enabled: true, ..p };
+        let (_, stats_on) = crate::cphlns::solve_epoch(&st, &p_on, crate::cphlns::Method::Full, 1);
+        assert!(stats_on.jcar_invocations > 0);
     }
 
     /// A7: kết quả không phụ thuộc hạt giống ở cả hai ca (mọi lần chạy đều phủ đủ cam kết).

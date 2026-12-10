@@ -1,0 +1,66 @@
+# Đánh giá nhóm B (sửa JCAR) và hai ablation trên 6 pilot Solomon V3: Full gốc, B6 (ưu tiên j*), B6+B7 (thử top-3),
+# B6+B7+B8 (thêm cặp), Full bỏ JCAR, Full bỏ SA. N = 1 000, 5 seed. Chỉ để quyết định giữ thay đổi nào; tham số chưa hiệu chỉnh.
+name = "pilot_v3_nhomB"
+description = "Nhóm B: biến thể JCAR và ablation"
+budget_mode = "fixed_iteration"
+max_iterations = 1000
+methods = ["full"]
+seeds = [1, 2, 3, 4, 5]
+keep_solutions = true
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[[configs]]
+label = "full_goc"
+
+[[configs]]
+label = "B6"
+jcar_target = 1
+
+[[configs]]
+label = "B6_B7"
+jcar_target = 1
+jcar_topk = 3
+
+[[configs]]
+label = "B6_B7_B8"
+jcar_target = 1
+jcar_topk = 3
+jcar_pairs = 1
+
+[[configs]]
+label = "khong_JCAR"
+jcar = 0
+
+[[configs]]
+label = "khong_SA"
+sa = 0
+
+[[instances]]
+path = "dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "f32646477f8179adf0e2d12ecd59a10bce6195344ec18734a19be06ebda1054c"
+
+[[instances]]
+path = "dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "ad1538bc591181ead9aa03d24aac47c2ad37ca15015f659a9b54f3099113cd05"
+
+[[instances]]
+path = "dataset/pilot_v3/R101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "b06711bab51c1f8035232212e09191134c552742f1348939da1a71c3f36e5834"
+
+[[instances]]
+path = "dataset/pilot_v3/R201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "18a176aee09ce8b7277ebf759e58631be9a4ab210fe7976f4769685abf4962bf"
+
+[[instances]]
+path = "dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "8eb5581809d3d32daad9bba5300722f1aa24e9eea2cdb26c4f69338bcb79e118"
+
+[[instances]]
+path = "dataset/pilot_v3/RC201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "79d3e4d437312d45121acb328d7f55849ce73878db65c851d5d32e2b8641aaab"
+

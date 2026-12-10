@@ -231,7 +231,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     while started.elapsed().as_secs_f64() < params.epoch_time_limit && stats.iterations < params.max_iterations {
         stats.iterations += 1;
         // Dòng 4: JCAR khi bế tắc đủ lâu và áp dụng được (còn đơn mới chưa nhận, có cam kết Flexible gỡ được).
-        let jcar_ready = method == Method::Full && n_stall >= params.n_jcar && jcar::applicable(&current);
+        let jcar_ready = method == Method::Full && params.jcar_enabled && n_stall >= params.n_jcar && jcar::applicable(&current);
         // JCAR tự kết thúc bằng PAR; PAR luỹ đẳng nên khối chung bỏ qua bước PAR cho ứng viên của JCAR.
         let mut needs_par = true;
         let has_candidate = if jcar_ready {

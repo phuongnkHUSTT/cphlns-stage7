@@ -34,7 +34,9 @@ BIN = os.path.join(ROOT, "target", "release", "vrp")
 CHECKER = os.path.join(ROOT, "scripts", "check_solution.py")
 
 PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "delta": "delta", "epochs": "epochs",
-              "max_iterations": "iters", "time_limit": "time"}
+              "max_iterations": "iters", "time_limit": "time",
+              # ablation và nhóm B (0/1, riêng jcar_topk là số ứng viên)
+              "sa": "sa", "jcar": "jcar", "jcar_target": "jcar_target", "jcar_topk": "jcar_topk", "jcar_pairs": "jcar_pairs"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]
 

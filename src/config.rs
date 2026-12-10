@@ -102,11 +102,40 @@ pub struct AlgoParams {
     pub simulated_annealing: bool,
     /// `Δ` ghi đè từ dòng lệnh (giây); ưu tiên hơn `decision_interval` trong tệp instance. `None` = không ghi đè.
     pub delta_override: Option<f64>,
+    /// Ablation: `false` thì Full CP-HLNS không bao giờ gọi JCAR (giữ mọi phần khác của Full).
+    pub jcar_enabled: bool,
+    /// Nhóm B, các biến thể của JCAR (mặc định = Algorithm 4 nguyên bản).
+    pub jcar_variant: JcarVariant,
+}
+
+/// Nhóm B: các thay đổi của JCAR, bật/tắt độc lập để chạy ablation. Mặc định (`false`, `1`, `false`) đúng là Algorithm 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JcarVariant {
+    /// B6: ưu tiên đơn mục tiêu `j*`: ngay sau bước gỡ và ở mỗi bước không gấp, thử chèn `j*` trước mọi đơn mới khác
+    /// (lần lượt các vị trí từ rẻ nhất, có lãi, mọi cam kết còn chỗ), kèm điểm quay lui như mọi lần chèn đơn mới.
+    pub target_first: bool,
+    /// B7: số ứng viên đơn mới (theo thứ tự PAR) được thử ở mỗi bước không gấp; `1` = chỉ ứng viên tốt nhất.
+    pub top_k: usize,
+    /// B8: ứng viên ở bước chèn xen kẽ gồm cả cặp của PAR-SP-R (đơn neo × `K` đối tác), không chỉ đơn lẻ.
+    pub pairs: bool,
+}
+
+impl Default for JcarVariant {
+    fn default() -> Self {
+        Self { target_first: false, top_k: 1, pairs: false }
+    }
+}
+
+impl JcarVariant {
+    /// `true` khi đúng là Algorithm 4 nguyên bản.
+    pub fn is_original(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default() }
     }
 }
 

@@ -157,6 +157,98 @@ pub fn best_single_admission(state: &VRPState, params: &AlgoParams, skip: &HashS
     Some((i, p, marginal_profit))
 }
 
+/// Nhóm B: một ứng viên nhận đơn mới cho bước chèn xen kẽ của JCAR (một đơn, hoặc một cặp khi bật B8).
+pub struct AdmissionCandidate {
+    group: Group,
+    pub marginal_profit: f64,
+    /// Cách nhận ghi vào `state.admission` khi chèn (đơn lẻ, hoặc loại cặp như ở PAR-SP-R).
+    tag: Admission,
+}
+
+impl AdmissionCandidate {
+    /// Các đơn trong nhóm.
+    pub fn members(&self) -> Vec<usize> {
+        self.group.members()
+    }
+
+    /// Chèn nhóm vào `state` (cặp chèn nguyên tử) và ghi cách nhận (`Single`, hoặc loại cặp theo `single_best`); `false` nếu thất bại.
+    pub fn apply(&self, state: &mut VRPState) -> bool {
+        if !self.group.apply(state) {
+            return false;
+        }
+        for m in self.group.members() {
+            state.admission[m] = self.tag;
+        }
+        true
+    }
+}
+
+/// Nhóm B: tối đa `k` ứng viên nhận đơn mới theo đúng thứ tự PAR (khoá từ điển của `select_best`), mỗi ứng viên chứa các đơn
+/// khác hẳn các ứng viên đứng trước; bỏ qua các đơn trong `skip`. `pairs = true` thì xét cả cặp (đơn neo × `K` đối tác) như PAR-SP-R.
+/// Không lọc theo `ΔP > ε_P`: phía gọi tự kiểm. Với `k = 1`, `pairs = false`, ứng viên duy nhất trùng với `best_single_admission`.
+pub fn ranked_admissions(state: &VRPState, rel: &Relatedness, params: &AlgoParams, skip: &HashSet<usize>, k: usize, pairs: bool) -> Vec<AdmissionCandidate> {
+    let unassigned: Vec<usize> = state.unassigned_new().into_iter().filter(|i| !skip.contains(i)).collect();
+    let mut candidates = Vec::new();
+    let mut pos_counts = vec![0usize; state.requests.len()];
+    let mut best_single: Vec<(usize, f64, usize)> = Vec::new();
+    for &i in &unassigned {
+        if crate::deadline::expired("jcar") {
+            return Vec::new();
+        }
+        let positions = feasible_positions(state, i);
+        pos_counts[i] = positions.len();
+        let value = state.requests[i].value;
+        let mut best = f64::NEG_INFINITY;
+        for p in positions {
+            let profit = value - p.delta_cost;
+            best = best.max(profit);
+            candidates.push(Candidate { marginal_profit: profit, group: Group::Single(i, p) });
+        }
+        best_single.push((i, best, pos_counts[i]));
+    }
+    if pairs {
+        let anchors = build_anchor_set(state, &best_single, params.n_anc);
+        let allowed: HashSet<usize> = unassigned.iter().copied().collect();
+        for (i, j) in build_restricted_pairs(state, rel, &anchors, params.k_related) {
+            if !allowed.contains(&i) || !allowed.contains(&j) {
+                continue;
+            }
+            if crate::deadline::expired("jcar") {
+                return Vec::new();
+            }
+            let value = state.requests[i].value + state.requests[j].value;
+            for plan in joint_positions(state, i, j) {
+                candidates.push(Candidate { marginal_profit: value - plan.delta_cost, group: Group::Pair(i, j, plan) });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut remaining = unassigned.clone();
+    while out.len() < k {
+        let Some(best) = select_best(state, &candidates, &remaining, &pos_counts, params) else { break };
+        let chosen = candidates.swap_remove(best);
+        let members = chosen.group.members();
+        candidates.retain(|c| c.group.members().iter().all(|m| !members.contains(m)));
+        remaining.retain(|m| !members.contains(m));
+        let single_best = |i: usize| best_single.iter().find(|t| t.0 == i).map_or(f64::NEG_INFINITY, |t| t.1);
+        let tag = match &chosen.group {
+            Group::Single(..) => Admission::Single,
+            Group::Pair(i, j, _) => {
+                let (bi, bj) = (single_best(*i), single_best(*j));
+                if bi == f64::NEG_INFINITY || bj == f64::NEG_INFINITY {
+                    Admission::FeasibilityPair
+                } else if bi < 0.0 && bj < 0.0 {
+                    Admission::NegativePair
+                } else {
+                    Admission::Pair
+                }
+            }
+        };
+        out.push(AdmissionCandidate { group: chosen.group, marginal_profit: chosen.marginal_profit, tag });
+    }
+    out
+}
+
 // -----------------------------------------------------------------------------
 // Giới hạn cặp: tập đơn neo A(S) và tối đa K đối tác cho mỗi đơn neo
 // -----------------------------------------------------------------------------
@@ -344,6 +436,45 @@ mod tests {
             assert!(crate::insertion::apply(&mut probe, 4, &pos));
             assert!((probe.total_cost() - before - pos.delta_cost).abs() < 1e-6, "ΔC {} khác chênh lệch thực {}", pos.delta_cost, probe.total_cost() - before);
         }
+    }
+
+    /// Nhóm B: với `k = 1`, không cặp, `ranked_admissions` trùng `best_single_admission`; với `k = 3` trả các đơn khác nhau theo
+    /// thứ tự lợi nhuận biên không tăng.
+    #[test]
+    fn ranked_admissions_extends_best_single_admission() {
+        let mut st = state((1..=5).map(|i| vec![15.0 * i as f64, 3.0 * i as f64, 1.0, 0.0, 0.0, 0.0, 1e6, 100.0 + 7.0 * i as f64, 0.0]).collect(), 1);
+        st.current_time = 0.0;
+        let rel = Relatedness::build(&st);
+        let none = HashSet::new();
+        let (i, _, p) = best_single_admission(&st, &params(), &none).unwrap();
+        let one = ranked_admissions(&st, &rel, &params(), &none, 1, false);
+        assert_eq!(one.len(), 1);
+        assert_eq!((one[0].members(), one[0].marginal_profit), (vec![i], p));
+        let three = ranked_admissions(&st, &rel, &params(), &none, 3, false);
+        assert_eq!(three.len(), 3);
+        let mut ids: Vec<usize> = three.iter().flat_map(|c| c.members()).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), 3, "ba ứng viên phải là ba đơn khác nhau");
+        assert!(three.windows(2).all(|w| w[0].marginal_profit >= w[1].marginal_profit - 1e-9));
+        // bỏ qua đơn bị cấm
+        let skip: HashSet<usize> = [i].into_iter().collect();
+        assert!(ranked_admissions(&st, &rel, &params(), &skip, 5, false).iter().all(|c| !c.members().contains(&i)));
+    }
+
+    /// Nhóm B8: khi bật cặp, ứng viên tốt nhất là cặp mà từng đơn lẻ đều lỗ; chèn nó ghi nhận là cặp cộng hưởng kinh tế.
+    #[test]
+    fn ranked_admissions_with_pairs_offers_the_synergy_pair() {
+        let st = far_pair(2);
+        let rel = Relatedness::build(&st);
+        let none = HashSet::new();
+        assert!(ranked_admissions(&st, &rel, &params(), &none, 2, false).iter().all(|c| c.marginal_profit < 0.0));
+        let with_pairs = ranked_admissions(&st, &rel, &params(), &none, 1, true);
+        assert_eq!(with_pairs[0].members().len(), 2);
+        assert!(with_pairs[0].marginal_profit > 0.0);
+        let mut probe = st.clone();
+        assert!(with_pairs[0].apply(&mut probe));
+        assert_eq!(probe.admission[0], Admission::NegativePair);
+        assert!(probe.is_served(0) && probe.is_served(1));
     }
 
     #[test]

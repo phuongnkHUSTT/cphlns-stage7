@@ -54,6 +54,7 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         Một lần chạy. iters= ngân sách số vòng lặp tối đa mỗi lần họp (Fixed-Iteration); time= giới hạn thời gian mỗi lần họp
         (Fixed-Time). delta= ghi đè Δ của tệp; tệp không có Δ thì dùng lưới cũ t_h = hT/H (epochs=H, mặc định 40).
         In một dòng JSON số đo; out= ghi lời giải đầy đủ cho scripts/check_solution.py.
+        Ablation và nhóm B: sa=0 (bỏ SA), jcar=0 (bỏ JCAR), jcar_target=1 (B6 ưu tiên j*), jcar_topk=K (B7), jcar_pairs=1 (B8).
 
   --convert <tệp.json> [out=tệp_ra.json]
         In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
@@ -206,6 +207,13 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         max_iterations: iters.unwrap_or(usize::MAX),
         epoch_time_limit: time.unwrap_or(f64::INFINITY),
         delta_override: delta,
+        simulated_annealing: args.usize("sa", 1) != 0,
+        jcar_enabled: args.usize("jcar", 1) != 0,
+        jcar_variant: config::JcarVariant {
+            target_first: args.usize("jcar_target", 0) != 0,
+            top_k: args.usize("jcar_topk", 1).max(1),
+            pairs: args.usize("jcar_pairs", 0) != 0,
+        },
         ..base
     };
     let seed = args.usize("seed", 42) as u32;
@@ -235,6 +243,8 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "delta": sim.effective_delta(), "epochs_legacy_h": if sim.effective_delta().is_none() { Some(params.epochs) } else { None },
         "max_wait": data.effective_max_wait(), "trucks": data.truck_num, "drones": data.drone_num,
         "gamma": params.gamma, "n_jcar": params.n_jcar, "n_anc": params.n_anc, "k": params.k_related,
+        "sa": params.simulated_annealing, "jcar_enabled": params.jcar_enabled,
+        "jcar_target": params.jcar_variant.target_first, "jcar_topk": params.jcar_variant.top_k, "jcar_pairs": params.jcar_variant.pairs,
         "profit": p.net(), "value": p.value, "cost": p.cost,
         "accepted": stats.accepted, "rejected": stats.rejected,
         "epochs": stats.epochs, "iterations": stats.search.iterations,
