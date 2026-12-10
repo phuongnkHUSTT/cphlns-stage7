@@ -102,6 +102,27 @@ lần họp cuối được xuất ra), và một xe tải vật lý khai báo t
 - **Đối chiếu:** bộ kiểm tra mới chấp nhận cả 54 lời giải của lần pilot trước; chạy lại pilot N = 1 000 cho 54/54 lần chạy
   trùng lợi nhuận và số vòng với lần trước (mã thuật toán không đổi).
 
+## Nhóm B (10/12/2026) — biến thể JCAR, mặc định tắt
+
+`AlgoParams::jcar_variant` (dòng lệnh: `jcar_target=1`, `jcar_topk=K`, `jcar_pairs=1`); mặc định đúng Algorithm 4 (đã xác
+minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với v1.0 không đổi). Thêm ablation `jcar=0` (bỏ JCAR),
+`sa=0` (bỏ SA). Mọi lần chèn đơn mới trong JCAR (kể cả `j*` và cặp) kèm điểm quay lui; quay lui cấm cả nhóm.
+
+- **B6** ưu tiên `j*`: thử chèn `j*` ngay sau bước gỡ và ở mỗi bước không gấp, trước mọi đơn mới khác.
+- **B7** thử top-k: `par::ranked_admissions` trả `k` ứng viên theo đúng thứ tự PAR.
+- **B8** cặp: ứng viên chèn xen kẽ gồm cả cặp của PAR-SP-R.
+
+Đánh giá trên 6 pilot V3, N = 1 000, 5 seed (`scenarios/pilot_v3_nhomB.toml`, 180/180 lần chạy qua bộ kiểm tra):
+
+| Cấu hình | Lợi nhuận TB | so với Full gốc | thắng / hoà / thua (30 lần chạy) |
+|---|---|---|---|
+| Full gốc | 636 432 | 0 | |
+| B6 | 636 486 | +0,05% | 8 / 19 / 3 |
+| B6 + B7 | 636 486 | +0,05% | trùng B6 ở mọi lần chạy |
+| B6 + B7 + B8 | 638 439 | +0,32% | 8 / 20 / 2 |
+| Bỏ JCAR | 627 303 | −1,59% | 5 / 6 / 19 (p = 0,001 theo lần chạy) |
+| Bỏ SA | 634 488 | −0,33% | 8 / 5 / 17 |
+
 ### Đã bỏ
 
 - `src/experiment.rs`, `scripts/run_experiments.py`, `scripts/make_tables.py` (giao thức cũ theo đồng hồ, quét α).
