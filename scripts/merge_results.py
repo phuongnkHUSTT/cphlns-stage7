@@ -47,6 +47,18 @@ def main(scenario, out_dir, parts):
         for r in rows:
             w.writerow(r)
     shutil.copy(scenario, os.path.join(out_dir, "scenario.toml"))
+    # rc8: lịch khối của kịch bản đầy đủ (số khối của các phần giữ nguyên theo lịch đầy đủ) và nhật ký chạy lại của các phần.
+    sc = run_scenario.load_scenario(scenario)
+    if sc.get("schedule"):
+        shutil.copy(os.path.join(run_scenario.ROOT, sc["schedule"]), os.path.join(out_dir, "schedule.csv"))
+    rerun_log = []
+    for part in parts:
+        lp = os.path.join(part, "rerun", "log.json")
+        if os.path.exists(lp):
+            rerun_log += json.load(open(lp))
+            shutil.copytree(os.path.join(part, "rerun", "original"), os.path.join(out_dir, "rerun", "original"), dirs_exist_ok=True)
+    if rerun_log:
+        json.dump(rerun_log, open(os.path.join(out_dir, "rerun", "log.json"), "w"), ensure_ascii=False, indent=1)
     status = {}
     for r in rows:
         status[r["status"]] = status.get(r["status"], 0) + 1

@@ -3,9 +3,8 @@
 #   regress: chạy lại 120 lần Full gốc (rc5) và 48 lần M2, M3 (rc6) trên calibration, so từng lần với regress/rc7_reference.csv.
 name: rc71-tests
 
+# rc8: chỉ chạy tay (rc8_tests.yml thay thế khi đẩy mã).
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 defaults:

@@ -24,16 +24,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_scenario as rs  # noqa: E402
 from make_report import wilcoxon_exact  # noqa: E402
 
-ORDER = ["Greedy-PAR", "CP-HLNS-Std", "CP-HLNS-Full (M4)", "CP-HLNS-M5", "ALNS-DAOB", "ALNS-M5", "ALNS-JCAR"]
+ORDER = ["Greedy-PAR", "CP-HLNS-Std", "CP-HLNS-Full (M4)", "CP-HLNS-M5", "ALNS-DAOB", "ALNS-M5", "ALNS-M2", "ALNS-JCAR"]
+# rc8: nhãn ALNS lấy từ `alns_branch` (không từ tên cấu hình); biến thể nhánh kèm H.
+BRANCH_LABELS = {0: "ALNS-DAOB", 5: "ALNS-M5", 2: "ALNS-M2", 4: "ALNS-JCAR"}
 
 
 def method_label(cfg_label, method, cfg):
     if method == "greedy":
         return "Greedy-PAR"
     if method == "alns":
-        if cfg_label.startswith("ALNS-") or cfg_label.startswith("ALNS_"):
-            return cfg_label.replace("_", "-") if cfg_label not in ("ALNS",) else "ALNS-DAOB"
-        return "ALNS-DAOB"
+        b = int(cfg.get("alns_branch", 0))
+        if b not in BRANCH_LABELS:
+            return None
+        return BRANCH_LABELS[b] if b == 0 else f"{BRANCH_LABELS[b]} (H={int(cfg.get('alns_h', 27))})"
     if method == "std" or cfg.get("jcar", 1) == 0:
         return "CP-HLNS-Std"
     if cfg.get("jcar_mode") == 5:
@@ -96,7 +99,7 @@ def main(out, title, specs):
     budgets = sorted({b for _, b, _, _, _ in runs})
     lines = [f"# {title}", ""]
     for bud in budgets:
-        labs = sorted({lab for lab, b, _, _, _ in runs if b == bud}, key=lambda x: ORDER.index(x.split(" [")[0]) if x.split(" [")[0] in ORDER else 99)
+        labs = sorted({lab for lab, b, _, _, _ in runs if b == bud}, key=lambda x: (ORDER.index(x.split(" [")[0].split(" (H=")[0]) if x.split(" [")[0].split(" (H=")[0] in ORDER else 99, x))
         insts = sorted({i for (lab, i) in table if lab in labs})
         for lab in labs:
             for i in insts:

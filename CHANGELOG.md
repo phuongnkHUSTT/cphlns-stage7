@@ -155,6 +155,25 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
   báo cáo checker bị sửa; mô phỏng hai phần thu nhỏ (14 lần chạy) → ghép → báo cáo → PASS.
 - Thuật toán không đổi so với v1.1-rc4.
 
+## v1.1-rc8 (12/12/2026) — nhánh bổ sung trong ALNS-DAOB: ALNS-M5, ALNS-M2, ALNS-JCAR (đặc tả RC8 v1.2.1)
+
+Thực hiện đặc tả RC8 v1.2.1 (bản hợp nhất đã nghiệm thu). Mã làm mốc rc7.1 `14ea2aa`. CP-HLNS và ALNS-DAOB (mode Off) không đổi
+hành vi; xem `docs/RC8_trien_khai.md` để đối chiếu từng mục đặc tả với mã.
+
+| Mục đặc tả | Nội dung |
+|---|---|
+| 4, 6.1 | `jcar.rs`: tách `select_target`, `removal_set`, `repair_core` (M1–M5, trả `Done`/`Failed`/`TimedOut`, không gọi bước hoàn thiện); `jcar_traced` = ba hàm này + PAR như rc7.1. `JcarTrace` thêm bộ đếm chỉ đọc (forward check, từ chối, tới hạn, checkpoint, độ sâu, veto, rollback, `g(j*)`, lợi nhuận biên mục tiêu) |
+| 3, 7, 8 | `alns.rs`: nhánh "stagnation-triggered targeted reconstruction": kích hoạt khi `alns_branch ≠ 0`, `b ≥ H`, `jcar::applicable`; `b` độc lập với `m` (`no_improve`); nhánh chiếm một vòng, luôn đặt lại `b`; greedy completion = `repair(RIPP-2, ITSR-2)` xử lý Done/TimedOut/Failed; local search một lần ở caller; `new_best` tính trước khi cập nhật `S^best` |
+| 9 | `AlnsBranchMode {Off, EqualPriority, Unprotected, ProtectedJcar}`; CLI `alns_branch=0\|5\|2\|4`, `alns_h=H` (mặc định 27); giá trị sai, `alns_h=0`, hoặc `alns_branch ≠ 0` với phương pháp khác `alns` bị từ chối |
+| 10 | `BranchStats` (tiền tố `br_` trong kết quả): kết cục từng lần gọi, lân cận, bảo vệ cam kết, mục tiêu, completion, ứng viên, tái phân công, thời gian, kinh tế 3 nhóm × giữ/không giữ mục tiêu; `br_rate`, `br_time_share`, `regular_*`; `overrun_epochs_1ms`. CP-HLNS: tập gỡ của JCAR (`jcar_pool`, `jcar_removed*`) |
+| 7.5, 12 | `make_schedule.py` (lịch khối xoay vòng định trước), `run_scenario.py` chạy theo lịch (`schedule`, 1 tiến trình, ghi runner/job), `rc8_stage.py` (sinh kịch bản giai đoạn 2–4, 12 phần theo instance), `select_h.py`, `select_architecture.py`, `rerun_blocks.py`, `rc8_report.py`; `verify_results.py` kiểm bất biến nhánh, lịch khối, overrun (bảng `[overrun]`); `merge_results.py` ghép lịch và nhật ký chạy lại; `decision_table.py` gán nhãn ALNS-* từ `alns_branch` |
+| 11 | Kiểm thử mới (Rust): T01, T02, T05, T11, T12/T28, T16, T17, T18, T20/T31, T24, T25, T26/T27, T29, T30; Python `test_rc8.py`: T21, T22, T32, lịch khối |
+| CI | `rc8_tests.yml` (khi đẩy mã: test + hồi quy CP-HLNS 168 lần + ALNS Off 36 lần), `rc8_smoke.yml`, `rc8_stage.yml` (giai đoạn 2–4); `rc71_tests.yml` chỉ chạy tay |
+
+Kiểm tra trên máy Claude: 168 test Rust (debug và release), `test_rc3.py`, `test_rc8.py` (7), đột biến checker. Hồi quy:
+ALNS Off trùng rc7.1 36/36 (N = 1 000, tham số Li; so tóm tắt, mọi epoch, mọi kế hoạch công bố, lời giải cuối); cấu hình ALNS khác
+(ρ = 0,3, η = 0,2, meta tắt, N = 300) trùng 36/36; dấu vân tay rc5 36/36; rc6 27/27; CP-HLNS M2/M4/M5 và policy trùng rc7.1.
+
 ## v1.1-rc7.1 (12/12/2026) — sửa lỗi kỹ thuật, bộ đếm, chuẩn hoá thí nghiệm (không đổi kiến trúc thuật toán)
 
 Theo danh sách A1–A7, B1–B4 đã thống nhất. CP-HLNS (mọi cấu hình M1–M5, chính sách cam kết, PAR) ở fixed-iteration trùng rc7 / rc6 /

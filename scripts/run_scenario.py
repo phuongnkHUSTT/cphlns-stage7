@@ -43,7 +43,9 @@ PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "d
               # rc7: jcar_mode 5 = M5 Equal-priority; tham số ALNS-DAOB-inspired (method = "alns")
               "alns_rho": "arho", "alns_segment": "aseg", "alns_eta": "aeta", "alns_delta": "adelta",
               # rc7.1: bật/tắt meta-destroy của ALNS (0/1)
-              "alns_meta": "ameta"}
+              "alns_meta": "ameta",
+              # rc8: nhánh bổ sung của ALNS (0 Off, 5 M5, 2 M2, 4 M4) và ngưỡng H
+              "alns_branch": "alns_branch", "alns_h": "alns_h"}
 POLICY_LABELS = {0: "fully_flexible", 1: "mode_fixed", 2: "vehicle_fixed"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]
@@ -146,6 +148,25 @@ def job_grid(sc):
         methods, seeds = sc["_grid_spec"][cfg["label"]]
         out += list(itertools.product([cfg], sc["instances"], methods, seeds))
     return out
+
+
+def block_key(sc, cfg, inst, seed):
+    """rc8: khối = (instance, seed, ngân sách). Ngân sách lấy từ cấu hình, không có thì từ kịch bản."""
+    budget = cfg.get("time_limit", sc.get("time_limit")) if sc["budget_mode"] == "fixed_time" else cfg.get("max_iterations", sc.get("max_iterations"))
+    return (inst["path"], int(seed), str(budget))
+
+
+def load_schedule(sc, grid):
+    """rc8: đọc lịch chạy theo khối (`schedule = "…csv"`, sinh bằng make_schedule.py và commit trước khi chạy). Lịch phải phủ đúng
+    lưới chạy của kịch bản (không thiếu, không thừa, không trùng); trả danh sách job_id theo thứ tự chạy."""
+    path = os.path.join(ROOT, sc["schedule"])
+    if not os.path.exists(path):
+        die(f"không có tệp lịch {sc['schedule']}; sinh bằng: python3 scripts/make_schedule.py <kịch_bản.toml>")
+    order = [r["job_id"] for r in csv.DictReader(open(path))]
+    ids = [job_id(*g) for g in grid]
+    if len(order) != len(set(order)) or set(order) != set(ids):
+        die(f"lịch {sc['schedule']} không khớp lưới chạy của kịch bản (thiếu/thừa/trùng); sinh lại bằng make_schedule.py")
+    return order
 
 
 def check_preconditions(sc, args):
@@ -291,9 +312,19 @@ def main():
         print(f"fixed_time: giảm số tiến trình song song từ {jobs} xuống {cores} (một lần chạy trên một lõi vật lý)")
         jobs = cores
 
+    # rc8: chạy theo khối với lịch định trước: mọi phương pháp của một khối chạy nối tiếp trên cùng runner, một tiến trình.
+    schedule = None
+    if sc.get("schedule"):
+        if jobs != 1:
+            print(f"schedule: chạy theo khối nên dùng 1 tiến trình (thay vì {jobs})")
+            jobs = 1
+        shutil.copy(os.path.join(ROOT, sc["schedule"]), os.path.join(out_dir, "schedule.csv"))
+
     partial = os.path.join(out_dir, "results.jsonl")
     checker_hash, bin_hash = sha256(CHECKER), sha256(BIN)
     grid = job_grid(sc)
+    if sc.get("schedule"):
+        schedule = load_schedule(sc, grid)
     keys = {job_id(*g): job_key(sc, *g, rev, checker_hash, bin_hash) for g in grid}
     done, stale = {}, 0
     if args.resume and os.path.exists(partial):
@@ -317,18 +348,24 @@ def main():
             for r in done.values():
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
     todo = [g for g in grid if job_id(*g) not in done]
+    if schedule is not None:
+        pos = {j: k for k, j in enumerate(schedule)}
+        todo.sort(key=lambda g: pos[job_id(*g)])
     manifest = {
         "scenario": sc["name"], "git_rev": rev, "started": datetime.datetime.now().isoformat(timespec="seconds"),
         "cpu": cpu_model(), "physical_cores": cores, "jobs": jobs, "python": sys.version.split()[0],
         "rustc": subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip(),
         "total_runs": len(grid), "resumed_runs": len(grid) - len(todo), "checker_sha256": checker_hash, "vrp_sha256": bin_hash,
+        "schedule": sc.get("schedule"), "schedule_sha256": sha256(os.path.join(ROOT, sc["schedule"])) if sc.get("schedule") else None,
     }
     print(f"Kịch bản {sc['name']}: {len(grid)} lần chạy ({len(todo)} cần chạy), {jobs} tiến trình, mã {rev}")
     with open(partial, "a") as log, ThreadPoolExecutor(max_workers=jobs) as pool:
         futs = {pool.submit(run_job, sc, *g, out_dir): g for g in todo}
         for n, fut in enumerate(as_completed(futs), 1):
             jid, row = fut.result()
-            row.update(_job=jid, _key=keys[jid], git_rev=rev, cpu=manifest["cpu"], jobs=jobs, checker_sha256=checker_hash, vrp_sha256=bin_hash)
+            row.update(_job=jid, _key=keys[jid], git_rev=rev, cpu=manifest["cpu"], jobs=jobs, checker_sha256=checker_hash, vrp_sha256=bin_hash,
+                       runner=os.environ.get("RUNNER_NAME", ""), gh_job=os.environ.get("GITHUB_JOB", "") + ":" + os.environ.get("GITHUB_RUN_ID", ""),
+                       finished_at=datetime.datetime.now().isoformat(timespec="seconds"))
             log.write(json.dumps(row, ensure_ascii=False) + "\n")
             log.flush()
             done[jid] = row

@@ -1,0 +1,73 @@
+# rc8: kiểm thử kỹ thuật, tự chạy khi đẩy mã (hoặc bấm Run workflow). Không chạy thí nghiệm nào.
+#   test: checksum dữ liệu, make test (Rust debug và release, script rc3 + rc8, đột biến checker), make regress (v1.0);
+#   regress: CP-HLNS 168 lần (rc5/rc6) và ALNS-DAOB (alns_branch = 0) 36 lần (rc7.1), so từng lần với tham chiếu.
+name: rc8-tests
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Phiên bản
+        run: |
+          echo "VERSION: $(cat VERSION)"; git rev-parse HEAD
+          rustc --version; cargo --version; python3 --version
+          nproc; grep -m1 "model name" /proc/cpuinfo || true
+      - name: Kiểm tra checksum dữ liệu calibration
+        run: cd dataset/solomon_v3/calibration && sed 's|dataset/solomon_v3/calibration/||' SHA256SUMS_ban_giao.txt | grep '\.json$' | sha256sum -c -
+      - name: Kiểm thử
+        run: make test 2>&1 | tee test.log
+      - name: Hồi quy với v1.0
+        run: make regress 2>&1 | tee regress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc8-logs-kiem-thu-${{ github.run_number }}
+          path: |
+            test.log
+            regress.log
+          retention-days: 90
+
+  regress:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scen: regress_rc7
+            ref: regress/rc7_reference.csv
+          - scen: regress_rc8_alns_off
+            ref: regress/rc71_alns_reference.csv
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy lại
+        run: python3 scripts/run_scenario.py scenarios/${{ matrix.scen }}.toml 2>&1 | tee run_regress.log
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/${{ matrix.scen }}.toml results/${{ matrix.scen }} | tee results/${{ matrix.scen }}/verify.log
+      - name: So từng lần với tham chiếu
+        run: python3 scripts/compare_reference.py scenarios/${{ matrix.scen }}.toml results/${{ matrix.scen }} ${{ matrix.ref }} | tee results/${{ matrix.scen }}/compare.log
+      - name: Gom log
+        if: always()
+        run: cp run_regress.log results/${{ matrix.scen }}/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc8-${{ matrix.scen }}-${{ github.run_number }}
+          path: results/${{ matrix.scen }}/
+          retention-days: 90

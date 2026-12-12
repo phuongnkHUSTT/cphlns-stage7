@@ -1,0 +1,70 @@
+# rc8: smoke fixed-time (Mục 11.3): 5 phương pháp × 6 pilot × seed 1, τ = 0,5 s (tạm, chưa phải ngân sách đã chốt), chạy theo khối
+# với lịch định trước. Chỉ kiểm tra kỹ thuật (overrun, timeout theo stage, bộ đếm); không so chất lượng.
+name = "smoke_rc8_ft"
+description = "RC8 smoke, fixed time (block schedule)"
+budget_mode = "fixed_time"
+time_limit = 0.5
+methods = ["alns"]
+seeds = [1]
+keep_solutions = true
+jobs = 1
+output_dir = "results/smoke_rc8_ft"
+schedule = "scenarios/smoke_rc8_ft_schedule.csv"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+alns_rho = 0.2
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+
+[[configs]]
+label = "FULL"
+methods = ["full"]
+
+[[configs]]
+label = "DAOB"
+alns_branch = 0
+
+[[configs]]
+label = "M5_H27"
+alns_branch = 5
+alns_h = 27
+
+[[configs]]
+label = "M2_H27"
+alns_branch = 2
+alns_h = 27
+
+[[configs]]
+label = "M4_H27"
+alns_branch = 4
+alns_h = 27
+
+[[instances]]
+path = "dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "f32646477f8179adf0e2d12ecd59a10bce6195344ec18734a19be06ebda1054c"
+
+[[instances]]
+path = "dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "ad1538bc591181ead9aa03d24aac47c2ad37ca15015f659a9b54f3099113cd05"
+
+[[instances]]
+path = "dataset/pilot_v3/R101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "b06711bab51c1f8035232212e09191134c552742f1348939da1a71c3f36e5834"
+
+[[instances]]
+path = "dataset/pilot_v3/R201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "18a176aee09ce8b7277ebf759e58631be9a4ab210fe7976f4769685abf4962bf"
+
+[[instances]]
+path = "dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "8eb5581809d3d32daad9bba5300722f1aa24e9eea2cdb26c4f69338bcb79e118"
+
+[[instances]]
+path = "dataset/pilot_v3/RC201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "79d3e4d437312d45121acb328d7f55849ce73878db65c851d5d32e2b8641aaab"
+

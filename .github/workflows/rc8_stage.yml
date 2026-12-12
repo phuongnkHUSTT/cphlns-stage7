@@ -1,0 +1,81 @@
+# rc8: các giai đoạn thực nghiệm 2–4 (đặc tả RC8 v1.2.1, Mục 12). Chạy tay: Actions → rc8_stage → Run workflow → chọn giai đoạn.
+# Điều kiện: kịch bản scenarios/rc8/rc8_stageN*.toml và lịch *_schedule.csv đã được sinh (scripts/rc8_stage.py) và COMMIT trước.
+# Mỗi phần = một instance, chạy trên một runner, một tiến trình, theo lịch khối định trước. Sau đó ghép, nghiệm thu, tổng hợp.
+name: rc8_stage
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Giai đoạn"
+        required: true
+        type: choice
+        options: [rc8_stage2, rc8_stage3, rc8_stage4]
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/rc8/${{ inputs.stage }}_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/rc8/${{ inputs.stage }}_part${{ matrix.part }}.toml results/${{ inputs.stage }}_part${{ matrix.part }} | tee results/${{ inputs.stage }}_part${{ matrix.part }}/verify.log
+      - name: Gom log
+        if: always()
+        run: |
+          cp run_part${{ matrix.part }}.log results/${{ inputs.stage }}_part${{ matrix.part }}/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo) > results/${{ inputs.stage }}_part${{ matrix.part }}/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.stage }}-part${{ matrix.part }}
+          path: results/${{ inputs.stage }}_part${{ matrix.part }}/
+          retention-days: 90
+
+  merge:
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.stage }}-part*
+          path: parts
+      - name: Ghép 12 phần
+        run: python3 scripts/merge_results.py scenarios/rc8/${{ inputs.stage }}.toml results/${{ inputs.stage }} $(for k in $(seq 1 12); do echo parts/${{ inputs.stage }}-part$k; done)
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/rc8/${{ inputs.stage }}.toml results/${{ inputs.stage }} | tee results/${{ inputs.stage }}/verify.log
+      - name: Tổng hợp nhánh
+        if: always()
+        run: python3 scripts/rc8_report.py results/${{ inputs.stage }} | tee results/${{ inputs.stage }}/nhanh.md || true
+      - name: Bước tiếp theo (chỉ để xem; Claude sinh lại và đối chiếu trước khi commit)
+        if: always()
+        run: |
+          if [ "${{ inputs.stage }}" = "rc8_stage2" ]; then python3 scripts/rc8_stage.py stage3 results/rc8_stage2 | tee results/rc8_stage2/chon_alns.log; cp scenarios/rc8/alns_selected.* results/rc8_stage2/ || true; fi
+          if [ "${{ inputs.stage }}" = "rc8_stage3" ]; then python3 scripts/select_h.py results/rc8_stage3 results/rc8_stage3/chon_H.md; fi
+      - name: Gom log
+        if: always()
+        run: for k in $(seq 1 12); do cp parts/${{ inputs.stage }}-part$k/run_part$k.log results/${{ inputs.stage }}/ 2>/dev/null || true; cp parts/${{ inputs.stage }}-part$k/may.txt results/${{ inputs.stage }}/may_part$k.txt 2>/dev/null || true; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.stage }}-final-${{ github.run_number }}
+          path: results/${{ inputs.stage }}/
+          retention-days: 90

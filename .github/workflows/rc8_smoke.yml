@@ -1,0 +1,42 @@
+# rc8: smoke run (Mục 11.3): Full CP-HLNS và ALNS-DAOB/M5/M2/JCAR (H = 27) trên 6 pilot, seed 1, N = 1 000 và fixed-time τ = 0,5 s.
+# Chỉ kiểm tra kỹ thuật (checker, bất biến, bộ đếm, overrun); không dùng để so sánh chất lượng. Chạy tay: Actions → rc8_smoke.
+name: rc8_smoke
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        scen: [smoke_rc8_fi, smoke_rc8_ft]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy
+        run: python3 scripts/run_scenario.py scenarios/${{ matrix.scen }}.toml 2>&1 | tee run.log
+      - name: Nghiệm thu
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/${{ matrix.scen }}.toml results/${{ matrix.scen }} | tee results/${{ matrix.scen }}/verify.log
+      - name: Bảng tóm tắt nhánh
+        if: always()
+        run: python3 scripts/rc8_report.py results/${{ matrix.scen }} | tee results/${{ matrix.scen }}/nhanh.md || true
+      - name: Gom log
+        if: always()
+        run: |
+          cp run.log results/${{ matrix.scen }}/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo) > results/${{ matrix.scen }}/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc8-${{ matrix.scen }}-${{ github.run_number }}
+          path: results/${{ matrix.scen }}/
+          retention-days: 90

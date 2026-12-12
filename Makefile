@@ -4,7 +4,7 @@ default: build
 
 help:
 	@echo "  build     biên dịch bản release (cargo build --release --locked)"
-	@echo "  test      unit test Rust (debug và release) + test đột biến của bộ kiểm tra lời giải"
+	@echo "  test      unit test Rust (debug và release), test script (rc3, rc8) + test đột biến của bộ kiểm tra lời giải"
 	@echo "  regress   so dấu vân tay hồi quy với v1.0"
 	@echo "  clean     xoá target/"
 	@echo "Thực nghiệm: python3 scripts/run_scenario.py scenarios/<tên>.toml (xem scenarios/README.md)"
@@ -14,6 +14,7 @@ build:
 
 test: build
 	python3 scripts/test_rc3.py
+	python3 scripts/test_rc8.py
 	cargo test --locked
 	cargo test --release --locked
 	target/release/vrp --run dataset/Benchmark/50.20.3_r0.json method=full seed=1 iters=100 out=/tmp/_vrp_test_sol.json > /dev/null
