@@ -186,7 +186,7 @@ rc5: 27/27 lần chạy so với rc6 (mọi số đo trừ thời gian), 36/36 d
   dừng sớm, phân đoạn ALNS, vượt ngân sách, thời gian khởi tạo / tìm kiếm / bộ mô phỏng; chọn Standard và Short budget theo quy tắc ghi
   trước, chỉ dựa trên số vòng của Full CP-HLNS; lợi nhuận in sau, không tham gia quy tắc).
 - `select_alns.py` ghi thêm ba cấu hình tốt nhất (`top3.txt`).
-- Kiểm thử: 156 test Rust (debug và release), 14 test Python, 28/28 ca đột biến checker.
+- Kiểm thử: 155 test Rust (debug và release), 14 test Python, 28/28 ca đột biến checker.
 
 ## v1.1-rc7 (12/12/2026) — ALNS-DAOB-inspired, M5, thống kê cơ chế JCAR, so sánh quyết định trên calibration
 
