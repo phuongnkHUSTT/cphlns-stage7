@@ -26,8 +26,10 @@ Kiểm tra:
 Quy ước: thời gian di chuyển = khoảng cách Euclid / tốc độ (số thực), chi phí = hệ số chi phí x khoảng cách Euclid.
 
 Dùng:  python3 check_solution.py <instance.json> <solution.json> [--json report.json] [--delta GIÂY] [--legacy-h H]
+        [--expect-policy fully_flexible|mode_fixed|vehicle_fixed]
   --delta     Δ đã ghi đè bằng dòng lệnh khi chạy solver (mặc định: Δ của tệp instance)
   --legacy-h  số khoảng H của lưới cũ t_h = hT/H, chỉ dùng khi tệp instance không có Δ (mặc định 40)
+  --expect-policy  chính sách cam kết theo kịch bản (rc7); khác chính sách solver khai là lỗi, và kiểm theo chính sách này
 Mã thoát 0 nếu không có lỗi, 1 nếu có lỗi, 2 nếu không đọc được đầu vào.
 """
 import json
@@ -343,12 +345,29 @@ def vehicle_of(lanes):
     return out
 
 
-def check_policy(rep, summary, epochs, plans, final):
+POLICY_LABELS = ("fully_flexible", "mode_fixed", "vehicle_fixed")
+# rc7: trường bắt buộc trong số đo của lời giải định dạng cphlns-solution-2 (rc7 trở đi).
+REQUIRED_V2 = ("policy", "jcar_mode", "policy_violations", "plan_reassign_vehicle", "plan_truck_to_drone", "plan_drone_to_truck",
+               "final_reassign_vehicle", "final_truck_to_drone", "final_drone_to_truck")
+
+
+def check_policy(rep, summary, epochs, plans, final, expect_policy=None, fmt=None):
     """rc6: chính sách cam kết. Phương tiện được gán = xe phục vụ đơn trong kế hoạch công bố của lần họp đơn được nhận.
     Vehicle-fixed: mọi kế hoạch sau và lời giải cuối giữ đúng xe đó; Mode-fixed: giữ đúng loại xe. Đồng thời tính lại độc lập các
     bộ đếm tái phân công giữa hai kế hoạch công bố liên tiếp và so với số solver báo (nếu có)."""
+    if fmt == "cphlns-solution-2" or expect_policy is not None:
+        for k in REQUIRED_V2:
+            if k not in summary:
+                rep.err("summary", "policy_fields", f"thiếu trường bắt buộc {k}")
+        if summary.get("policy_violations", 0) != 0:
+            rep.err("summary", "policy", "solver báo vi phạm chính sách cam kết", summary.get("policy_violations"), 0)
     policy = summary.get("policy", "fully_flexible")
-    if policy not in ("fully_flexible", "mode_fixed", "vehicle_fixed"):
+    if expect_policy is not None:
+        # Chính sách kỳ vọng lấy từ kịch bản, không tin chính sách solver tự khai; kiểm theo chính sách kỳ vọng.
+        if policy != expect_policy:
+            rep.err("summary", "policy_expected", f"solver khai chính sách {policy!r}, kịch bản yêu cầu {expect_policy!r}")
+        policy = expect_policy
+    if policy not in POLICY_LABELS:
         rep.err("summary", "policy", f"chính sách cam kết không hợp lệ {policy!r}")
         return
     maps = [vehicle_of(p["lanes"]) for p in plans]
@@ -366,7 +385,16 @@ def check_policy(rep, summary, epochs, plans, final):
                     a, b = prev[i].rstrip("0123456789"), name.rstrip("0123456789")
                     key = "plan_reassign_vehicle" if a == b else ("plan_truck_to_drone" if a == "truck" else "plan_drone_to_truck")
                     counts[key] += 1
-    stages = [(f"plan{h}", vm) for h, vm in enumerate(maps)] + [("final", vehicle_of(final["lanes"]))]
+    final_map = vehicle_of(final["lanes"])
+    stages = [(f"plan{h}", vm) for h, vm in enumerate(maps)] + [("final", final_map)]
+    # rc7: tính lại độc lập bộ đếm "kế hoạch cuối so với phương tiện được gán".
+    for i, h in home.items():
+        if i in final_map and final_map[i] != h:
+            a, b = h.rstrip("0123456789"), final_map[i].rstrip("0123456789")
+            key = "final_reassign_vehicle" if a == b else ("final_truck_to_drone" if a == "truck" else "final_drone_to_truck")
+            counts[key] = counts.get(key, 0) + 1
+    for key in ("final_reassign_vehicle", "final_truck_to_drone", "final_drone_to_truck"):
+        counts.setdefault(key, 0)
     if policy != "fully_flexible":
         for where, vm in stages:
             for i, h in home.items():
@@ -380,7 +408,7 @@ def check_policy(rep, summary, epochs, plans, final):
             rep.err("summary", "policy_counter", f"{k} solver báo khác giá trị tính lại", summary[k], v)
 
 
-def check(instance_path, solution_path, delta=None, legacy_h=40):
+def check(instance_path, solution_path, delta=None, legacy_h=40, expect_policy=None):
     inst = Instance(instance_path)
     with open(solution_path) as f:
         sol = json.load(f)
@@ -491,7 +519,7 @@ def check(instance_path, solution_path, delta=None, legacy_h=40):
                                trip, mode, times[h], inst, previous,
                                f"kế hoạch trước {h - 1}")
 
-    check_policy(rep, summary, epochs, plans, final)
+    check_policy(rep, summary, epochs, plans, final, expect_policy, sol.get("format"))
 
     value = sum(inst.v[i] for i in served)
     rec = {"value": value, "cost": cost, "profit": value - cost}
@@ -506,7 +534,7 @@ def check(instance_path, solution_path, delta=None, legacy_h=40):
 def main(argv):
     args = [a for a in argv[1:]]
     opts = {}
-    for key in ("--json", "--delta", "--legacy-h"):
+    for key in ("--json", "--delta", "--legacy-h", "--expect-policy"):
         if key in args:
             j = args.index(key)
             opts[key] = args[j + 1]
@@ -516,7 +544,7 @@ def main(argv):
         return 2
     try:
         rep, rec = check(args[0], args[1], delta=float(opts["--delta"]) if "--delta" in opts else None,
-                         legacy_h=int(opts.get("--legacy-h", 40)))
+                         legacy_h=int(opts.get("--legacy-h", 40)), expect_policy=opts.get("--expect-policy"))
     except (OSError, ValueError, KeyError, TypeError, IndexError, json.JSONDecodeError) as ex:
         out = {"ok": False, "n_errors": 1, "errors": [{"where": "input", "constraint": "read", "detail": f"{type(ex).__name__}: {ex}"}]}
         if "--json" in opts:

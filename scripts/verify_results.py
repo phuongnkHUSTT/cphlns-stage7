@@ -17,7 +17,7 @@ import run_scenario as rs  # noqa: E402
 
 def main(scenario, out_dir):
     sc = rs.load_scenario(scenario)
-    grid = list(itertools.product(sc["_configs"], sc["instances"], sc["methods"], sc["seeds"]))
+    grid = rs.job_grid(sc)
     expected = {rs.job_id(*g) for g in grid}
     errors = []
     rows = list(csv.DictReader(open(os.path.join(out_dir, "results.csv"))))

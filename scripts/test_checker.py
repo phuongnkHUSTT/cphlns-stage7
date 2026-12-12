@@ -14,13 +14,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_solution as cs  # noqa: E402
 
 
-def run(inst_obj, sol_obj):
+def run(inst_obj, sol_obj, expect_policy=None):
     with tempfile.TemporaryDirectory() as d:
         ip, sp = os.path.join(d, "i.json"), os.path.join(d, "s.json")
         json.dump(inst_obj, open(ip, "w"))
         json.dump(sol_obj, open(sp, "w"))
         try:
-            rep, _ = cs.check(ip, sp, legacy_h=LEGACY_H)
+            rep, _ = cs.check(ip, sp, legacy_h=LEGACY_H, expect_policy=expect_policy)
         except (ValueError, KeyError, TypeError, IndexError) as ex:
             return {f"read:{type(ex).__name__}"}
         return {e["constraint"] for e in rep.errors}
@@ -293,6 +293,20 @@ def main(ipath, spath, legacy_h=40):
         s26 = copy.deepcopy(sol)
         s26["summary"]["plan_reassign_vehicle"] += 1
         case("sai bộ đếm tái phân công", "policy_counter", inst, s26)
+
+    # rc7: chính sách kỳ vọng từ kịch bản và trường bắt buộc của định dạng 2.
+    if sol.get("format") == "cphlns-solution-2":
+        got = run(inst, sol, expect_policy="vehicle_fixed")
+        if moved:
+            results.append(("kịch bản đòi Vehicle-fixed", "policy_expected", sorted(got), "policy_expected" in got and "policy" in got))
+        s27 = copy.deepcopy(sol)
+        del s27["summary"]["policy"]
+        case("thiếu trường chính sách (định dạng 2)", "policy_fields", inst, s27)
+        s28 = copy.deepcopy(sol)
+        s28["summary"]["final_reassign_vehicle"] = s28["summary"].get("final_reassign_vehicle", 0) + 1
+        case("sai bộ đếm so với lúc nhận", "policy_counter", inst, s28)
+        got = run(inst, sol, expect_policy="fully_flexible")
+        results.append(("kịch bản đúng chính sách", "không lỗi", sorted(got), not got))
 
     width = max(len(r[0]) for r in results)
     bad = 0

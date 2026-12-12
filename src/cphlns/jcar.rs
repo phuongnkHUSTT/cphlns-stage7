@@ -679,6 +679,32 @@ mod tests {
         assert!(rescued > 0, "không ca nào cho thấy quay lui có tác dụng");
     }
 
+    /// rc7 M5: không quay lui; cam kết hết chỗ thì huỷ (ghi `dead_end`); kết quả (nếu có) phủ đủ cam kết, không trùng, khả thi.
+    #[test]
+    fn equal_priority_never_rolls_back_and_keeps_commitments() {
+        use crate::config::JcarVariant;
+        let states = [two_truck_state(1.0), two_truck_state(2.0), three_truck_state(), competing_targets_state()];
+        let mut some = 0;
+        for st in &states {
+            let rel = Relatedness::build(st);
+            let committed: Vec<usize> = (0..st.requests.len()).filter(|&i| st.class[i] == RequestClass::Flexible).collect();
+            for seed in 0..5 {
+                let p = AlgoParams { gamma: 1.0, jcar_variant: JcarVariant { mode: JcarMode::EqualPriority, ..Default::default() }, ..params() };
+                let (mut rb, mut trace) = (0, JcarTrace::default());
+                match jcar_traced(st, &rel, &p, &mut Rng::new(seed), &mut rb, &mut trace) {
+                    Some(r) => {
+                        some += 1;
+                        assert!(r.is_complete() && r.has_unique_assignments() && r.validate_global());
+                        assert!(committed.iter().all(|&c| r.is_served(c)));
+                    }
+                    None => {}
+                }
+                assert_eq!(rb, 0);
+            }
+        }
+        assert!(some > 0);
+    }
+
     /// rc6 M1: không chèn đơn mới nào trước khi phủ đủ cam kết, nên không bao giờ có điểm quay lui và đơn mục tiêu chỉ vào ở bước PAR.
     #[test]
     fn mandatory_first_never_interleaves() {

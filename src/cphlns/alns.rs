@@ -46,6 +46,16 @@ struct Policies {
     itsr1: bool,
 }
 
+/// Công thức (18) của Li et al. (2016): toán tử có điểm `β > 0` trong phân đoạn thì `ω ← (1 − η)ω + η β/α` (`α` = số lần gọi);
+/// điểm bằng 0 thì giữ nguyên trọng số.
+fn update_weights(w: &mut [f64], score: &[f64], calls: &[usize], eta: f64) {
+    for k in 0..w.len() {
+        if score[k] > 0.0 {
+            w[k] = (1.0 - eta) * w[k] + eta * score[k] / calls[k].max(1) as f64;
+        }
+    }
+}
+
 /// Chọn theo bánh xe roulette trên trọng số.
 fn roulette(weights: &[f64], rng: &mut Rng) -> usize {
     let total: f64 = weights.iter().sum();
@@ -275,16 +285,8 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         // Đầu mỗi phân đoạn (trừ phân đoạn đầu): cập nhật trọng số theo (18), đặt lại điểm, tìm kiếm cục bộ chọn lọc trên lời giải
         // hiện tại, và tính lại `P2` theo tiến độ ngân sách.
         if stats.iterations > 0 && stats.iterations % seg_len == 0 {
-            for k in 0..6 {
-                if sd[k] > 0.0 {
-                    wd[k] = (1.0 - a.eta) * wd[k] + a.eta * sd[k] / cd[k].max(1) as f64;
-                }
-            }
-            for k in 0..2 {
-                if sr[k] > 0.0 {
-                    wr[k] = (1.0 - a.eta) * wr[k] + a.eta * sr[k] / cr[k].max(1) as f64;
-                }
-            }
+            update_weights(&mut wd, &sd, &cd, a.eta);
+            update_weights(&mut wr, &sr, &cr, a.eta);
             (sd, sr, cd, cr) = ([0.0; 6], [0.0; 2], [0; 6], [0; 2]);
             selective_local_search(&mut current, eps);
             if current.validate_commitment_policy() && current.is_complete() {
@@ -398,4 +400,173 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
     stats.seconds = started.elapsed().as_secs_f64();
     stats.timeout_in = crate::deadline::tripped().or(if stats.stop_reason == StopReason::Time { Some("loop") } else { None });
     (best, stats)
+}
+
+// Test: tám tổ hợp RRP/RIPP/ITSR, sửa chữa không khả thi, công thức trọng số, lời giải hợp lệ và tất định, tôn trọng chính sách
+// cam kết, không gọi JCAR, hạn chót.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::{RawInput, Trip};
+    use crate::config::CommitmentPolicy;
+
+    fn row(x: f64, y: f64, value: f64) -> Vec<f64> {
+        vec![x, y, 1.0, 1.0, 0.0, 0.0, 1e6, value, 0.0]
+    }
+
+    /// Hai xe tải, một drone; bốn cam kết đã xếp (hai mỗi xe tải), bốn đơn mới chưa xếp (hai có lãi, hai lỗ).
+    fn state() -> VRPState {
+        let rows = vec![
+            row(10.0, 0.0, 50.0),
+            row(20.0, 0.0, 50.0),
+            row(-10.0, 0.0, 50.0),
+            row(-20.0, 0.0, 50.0),
+            row(15.0, 5.0, 500.0),
+            row(-15.0, 5.0, 500.0),
+            row(400.0, 0.0, 1.0),
+            row(-400.0, 0.0, 1.0),
+        ];
+        let input = RawInput {
+            requests: rows,
+            truck_vel: 1.0,
+            drone_vel: 1.0,
+            truck_cap: 100.0,
+            drone_cap: 100.0,
+            drone_lim: f64::INFINITY,
+            truck_num: 2,
+            drone_num: 1,
+            close: Some(1e6),
+            ..Default::default()
+        };
+        let mut st = VRPState::new(&input, f64::INFINITY);
+        st.current_time = 0.0;
+        st.truck_trips[0] = vec![Trip::new(vec![0, 1], 0.0)];
+        st.truck_trips[1] = vec![Trip::new(vec![2, 3], 0.0)];
+        assert!(st.reconcile_all_trips());
+        st.unserved = (4..8).collect();
+        for i in 0..4 {
+            st.class[i] = RequestClass::Flexible;
+        }
+        st.home = st.assignment();
+        st
+    }
+
+    fn all_policies() -> Vec<Policies> {
+        let mut out = Vec::new();
+        for m in 0..8 {
+            out.push(Policies { rrp1: m & 1 != 0, ripp1: m & 2 != 0, itsr1: m & 4 != 0 });
+        }
+        out
+    }
+
+    /// Đủ tám tổ hợp × sáu toán tử phá huỷ × hai sửa chữa: không mất cam kết, RRP2 không gỡ cam kết, ITSR2 không xếp đơn lỗ.
+    #[test]
+    fn every_policy_combination_keeps_commitments_and_respects_its_rules() {
+        let base = state();
+        let rel = Relatedness::build(&base);
+        for pol in all_policies() {
+            for op in 0..6 {
+                for regret in [false, true] {
+                    for seed in 0..3 {
+                        let mut st = base.clone();
+                        let mut rng = Rng::new(seed);
+                        let pool = removable_pool(&st, pol.rrp1);
+                        if !pol.rrp1 {
+                            assert!(pool.iter().all(|&i| st.class[i] == RequestClass::New));
+                        }
+                        let before: Vec<bool> = (0..4).map(|i| st.is_served(i)).collect();
+                        if !pool.is_empty() {
+                            assert!(destroy(op, &mut st, &pool, 2, &rel, &mut rng));
+                        }
+                        if !pol.rrp1 {
+                            assert_eq!((0..4).map(|i| st.is_served(i)).collect::<Vec<_>>(), before, "RRP2 gỡ cam kết");
+                        }
+                        assert!(repair(&mut st, regret, pol, 1e-9), "{:?} op {} regret {}", pol, op, regret);
+                        assert!(st.is_complete() && st.has_unique_assignments() && st.validate_global());
+                        if !pol.itsr1 {
+                            assert!(!st.is_served(6) && !st.is_served(7), "ITSR2 xếp đơn lỗ ({:?})", pol);
+                        } else {
+                            assert!(st.is_served(6) && st.is_served(7), "ITSR1 phải xếp mọi đơn khả thi ({:?})", pol);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cam kết không còn vị trí khả thi: sửa chữa báo thất bại (ứng viên bị loại), ở cả RIPP1 lẫn RIPP2.
+    #[test]
+    fn repair_fails_when_a_commitment_cannot_be_placed() {
+        let mut st = state();
+        st.policy = CommitmentPolicy::VehicleFixed;
+        st.home[0] = Some((crate::common::VehicleType::Drone, 5)); // xe không tồn tại: cam kết 0 hết chỗ
+        assert!(st.detach(&HashSet::from([0])));
+        for ripp1 in [true, false] {
+            let mut s = st.clone();
+            assert!(!repair(&mut s, false, Policies { rrp1: true, ripp1, itsr1: false }, 1e-9));
+        }
+    }
+
+    #[test]
+    fn weight_update_follows_formula_18() {
+        let mut w = [1.0, 1.0, 2.0];
+        update_weights(&mut w, &[10.0, 0.0, 3.0], &[2, 5, 1], 0.8);
+        assert!((w[0] - (0.2 * 1.0 + 0.8 * 5.0)).abs() < 1e-12);
+        assert_eq!(w[1], 1.0, "điểm 0 thì giữ nguyên trọng số");
+        assert!((w[2] - (0.2 * 2.0 + 0.8 * 3.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn roulette_never_picks_a_zero_weight_and_follows_weights() {
+        let mut rng = Rng::new(1);
+        let mut hits = [0usize; 3];
+        for _ in 0..3000 {
+            hits[roulette(&[1.0, 0.0, 3.0], &mut rng)] += 1;
+        }
+        assert_eq!(hits[1], 0);
+        assert!(hits[2] > 2 * hits[0]);
+    }
+
+    fn params(n: usize) -> AlgoParams {
+        AlgoParams { max_iterations: n, epoch_time_limit: f64::INFINITY, alns: crate::config::AlnsParams { segment: 7, meta_delta: 5, ..Default::default() }, ..AlgoParams::calibrated() }
+    }
+
+    /// Lời giải cuối hoàn chỉnh, khả thi, tất định theo seed; đúng `N` vòng; không gọi JCAR; dùng đủ các toán tử.
+    #[test]
+    fn epoch_is_valid_deterministic_and_never_calls_jcar() {
+        let st = state();
+        let (a, sa) = solve_epoch_alns(&st, &params(60), 3);
+        let (b, _) = solve_epoch_alns(&st, &params(60), 3);
+        assert!(a.is_complete() && a.validate_global() && a.has_unique_assignments());
+        assert_eq!(a.profit().net(), b.profit().net());
+        assert_eq!(sa.iterations, 60);
+        assert_eq!(sa.stop_reason, StopReason::Iterations);
+        assert_eq!(sa.jcar_invocations, 0);
+        assert!(sa.alns_meta_destroy > 0);
+        assert!(sa.alns_destroy_calls.iter().all(|&c| c > 0), "{:?}", sa.alns_destroy_calls);
+        assert!(a.incremental_profit(st.total_cost()) >= 0.0);
+    }
+
+    /// Vehicle-fixed: mọi cam kết vẫn ở xe được gán.
+    #[test]
+    fn vehicle_fixed_is_respected() {
+        let mut st = state();
+        st.policy = CommitmentPolicy::VehicleFixed;
+        let home = st.home.clone();
+        let (a, sa) = solve_epoch_alns(&st, &params(80), 5);
+        assert_eq!(sa.policy_violations, 0);
+        let now = a.assignment();
+        assert!((0..4).all(|i| now[i] == home[i]));
+    }
+
+    /// Fixed-Time: hết hạn chót thì dừng, trả lời giải hoàn chỉnh (lời giải khởi đầu nếu cần).
+    #[test]
+    fn respects_the_deadline() {
+        let st = state();
+        let p = AlgoParams { max_iterations: usize::MAX, epoch_time_limit: 0.0, ..params(1) };
+        let (a, sa) = solve_epoch_alns(&st, &p, 1);
+        assert_eq!(sa.iterations, 0);
+        assert_eq!(sa.stop_reason, StopReason::Time);
+        assert!(a.is_complete() && a.validate_global());
+    }
 }

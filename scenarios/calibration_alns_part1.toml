@@ -1,0 +1,76 @@
+# PHẦN 1/3 của calibration_alns.toml.
+name = "calibration_alns"
+description = "ALNS-DAOB-inspired parameter calibration (rho x eta) on frozen Solomon V3 calibration"
+budget_mode = "fixed_iteration"
+max_iterations = 1000
+methods = ["alns"]
+seeds = [1, 2, 3, 4, 5]
+keep_solutions = true
+output_dir = "results/calibration_alns_part1"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+alns_segment = 100
+alns_delta = 100
+
+[[configs]]
+label = "rho0.1_eta0.2"
+alns_rho = 0.1
+alns_eta = 0.2
+
+[[configs]]
+label = "rho0.1_eta0.8"
+alns_rho = 0.1
+alns_eta = 0.8
+
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/C102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "acdcd6e9a27dcdf3a10c7986dc22414f870f8e4c454b6fab48b7089b59548cfb"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/C105_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "7df821c84b8745475f3e1979c36f57dfc15e5cf476287759744da39ed6c2fbe4"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/C202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "4e5cf002599230c99c05de649c300b73f53017ec237a6f26a1fb96d229a1ccc9"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/C205_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "fdb958c3b8f08f0661920c92db0fda52112baf511c24f0c84902e8c2339ca3f2"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "fba5c3c34b9da61726c294e905dcea4a636a0d2d065b91c1195cb941492e65eb"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R105_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "e5665ff5b457ecc3f7775e540f808acd1a7b3bec8a5d781ded4e8dd48f91ee18"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "eb6dfa37c72962ab4b3f6e303c214fdeb4f396094914ba59454c108c609a05f3"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R205_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "47982aba12de27f8a3c9508d54f1354868da15bc20f2e0481f2f5148e26948ab"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/RC102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "71f2fab09a81f028ed7165f3546f568ec97d63ede4bbe95b7d0b51b6349a2fc0"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/RC105_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "a5fc8142167339e086c208acbaf40b0d06c9b91bf8a64a6faa09cd950a4daac8"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/RC202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "99e3a2f5fcba0318548d043ac3f844f11f674b66b3d54c210de3dc214aca4ca4"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/RC205_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "78fd8ed6c9ed3fd72bcce297f00f1944329dc5adae533cb6b87808329ce9f88d"

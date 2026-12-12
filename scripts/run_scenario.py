@@ -39,7 +39,10 @@ PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "d
               "sa": "sa", "jcar": "jcar", "jcar_target": "jcar_target", "jcar_topk": "jcar_topk", "jcar_pairs": "jcar_pairs",
               # rc6: jcar_mode 1..4 (M1 mandatory-first, M2 không forward check, M3 không quay lui, M4 JCAR gốc);
               # policy 0/1/2 (fully-flexible, mode-fixed, vehicle-fixed); par_exp = số lần chèn thử của PAR-S-EXP mỗi lần gọi PAR
-              "jcar_mode": "jcar_mode", "policy": "policy", "par_exp": "par_exp"}
+              "jcar_mode": "jcar_mode", "policy": "policy", "par_exp": "par_exp",
+              # rc7: jcar_mode 5 = M5 Equal-priority; tham số ALNS-DAOB-inspired (method = "alns")
+              "alns_rho": "arho", "alns_segment": "aseg", "alns_eta": "aeta", "alns_delta": "adelta"}
+POLICY_LABELS = {0: "fully_flexible", 1: "mode_fixed", 2: "vehicle_fixed"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]
 
@@ -95,14 +98,22 @@ def load_scenario(path):
     budget_key = "max_iterations" if sc["budget_mode"] == "fixed_iteration" else "time_limit"
     other_key = "time_limit" if budget_key == "max_iterations" else "max_iterations"
     for m in sc["methods"]:
-        if m not in ("greedy", "std", "full"):
+        if m not in ("greedy", "std", "full", "alns"):
             die(f"phương pháp không hợp lệ: {m}")
     base = sc.get("params", {})
     configs = sc.get("configs") or [{"label": "base"}]
     for c in configs:
         if "label" not in c:
             die("mỗi [[configs]] cần `label`")
-    sc["_configs"] = [{"label": c["label"], **base, **{k: v for k, v in c.items() if k != "label"}} for c in configs]
+    # rc7: một cấu hình có thể tự khai `methods` và `seeds` riêng (ghi đè cấp kịch bản), để một kịch bản ghép được các phương pháp
+    # khác nhau (Greedy, Std, Full, M5, ALNS) chạy tuần tự trên cùng máy.
+    special = ("label", "methods", "seeds")
+    for c in configs:
+        for m in c.get("methods", []):
+            if m not in ("greedy", "std", "full", "alns"):
+                die(f"cấu hình {c['label']}: phương pháp không hợp lệ {m}")
+    sc["_configs"] = [{"label": c["label"], **base, **{k: v for k, v in c.items() if k not in special}} for c in configs]
+    sc["_grid_spec"] = {c["label"]: (c.get("methods", sc["methods"]), c.get("seeds", sc["seeds"])) for c in configs}
     labels = [c["label"] for c in sc["_configs"]]
     if len(set(labels)) != len(labels):
         die("nhãn cấu hình bị trùng")
@@ -124,6 +135,15 @@ def load_scenario(path):
                 die(f"cấu hình {c['label']}: tham số `{k}` chưa được điền số ({v!r})")
 
     return sc
+
+
+def job_grid(sc):
+    """Mọi lần chạy (cấu hình, instance, phương pháp, seed) của kịch bản, theo thứ tự cấu hình → instance → phương pháp → seed."""
+    out = []
+    for cfg in sc["_configs"]:
+        methods, seeds = sc["_grid_spec"][cfg["label"]]
+        out += list(itertools.product([cfg], sc["instances"], methods, seeds))
+    return out
 
 
 def check_preconditions(sc, args):
@@ -222,6 +242,8 @@ def run_job(sc, cfg, inst, method, seed, out_dir):
     chk_cmd = [sys.executable, CHECKER, os.path.join(ROOT, inst["path"]), sol, "--json", rep, "--legacy-h", str(cfg.get("epochs", 40))]
     if "delta" in cfg:
         chk_cmd += ["--delta", str(cfg["delta"])]
+    # rc7: chính sách cam kết kỳ vọng lấy từ kịch bản (mặc định 0 = fully-flexible), checker không tin chính sách solver tự khai.
+    chk_cmd += ["--expect-policy", POLICY_LABELS[int(cfg.get("policy", 0))]]
     chk = subprocess.run(chk_cmd, capture_output=True, text=True)
     try:
         report = json.load(open(rep))
@@ -269,7 +291,7 @@ def main():
 
     partial = os.path.join(out_dir, "results.jsonl")
     checker_hash, bin_hash = sha256(CHECKER), sha256(BIN)
-    grid = list(itertools.product(sc["_configs"], sc["instances"], sc["methods"], sc["seeds"]))
+    grid = job_grid(sc)
     keys = {job_id(*g): job_key(sc, *g, rev, checker_hash, bin_hash) for g in grid}
     done, stale = {}, 0
     if args.resume and os.path.exists(partial):
