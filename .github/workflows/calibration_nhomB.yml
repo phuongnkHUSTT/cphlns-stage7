@@ -1,0 +1,101 @@
+# Chạy tự động khi đẩy mã lên nhánh main/master, hoặc bấm "Run workflow" trong tab Actions.
+# 1) kiểm thử + hồi quy; 2) hai phần kịch bản calibration_nhomB chạy song song trên hai máy; 3) ghép, sinh báo cáo, nghiệm thu.
+# Kết quả cuối: artifact "calibration-nhomB-final-<số lần chạy>" (results.csv, report.md, lời giải, báo cáo checker, log).
+name: calibration-nhomB
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: lệnh lỗi trong ống "| tee" vẫn làm bước thất bại
+
+concurrency:
+  group: calibration-nhomB
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Phiên bản
+        run: |
+          echo "VERSION: $(cat VERSION)"
+          git describe --tags --always
+          git rev-parse HEAD
+          rustc --version; cargo --version; python3 --version
+          nproc; grep -m1 "model name" /proc/cpuinfo || true
+      - name: Kiểm tra checksum dữ liệu calibration
+        run: cd dataset/solomon_v3/calibration && sed 's|dataset/solomon_v3/calibration/||' SHA256SUMS_ban_giao.txt | grep '\.json$' | sha256sum -c -
+      - name: Kiểm thử (Python, Rust debug và release, đột biến checker)
+        run: make test 2>&1 | tee test.log
+      - name: Hồi quy với v1.0
+        run: make regress 2>&1 | tee regress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-kiem-thu-${{ github.run_number }}
+          path: |
+            test.log
+            regress.log
+          retention-days: 90
+
+  run:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/calibration_nhomB_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/calibration_nhomB_part${{ matrix.part }}.toml results/calibration_nhomB_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: cp run_part${{ matrix.part }}.log results/calibration_nhomB_part${{ matrix.part }}/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part${{ matrix.part }}
+          path: results/calibration_nhomB_part${{ matrix.part }}/
+          retention-days: 90
+
+  merge:
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Ghép hai phần
+        run: python3 scripts/merge_results.py scenarios/calibration_nhomB.toml results/calibration_nhomB parts/part1 parts/part2
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/calibration_nhomB | tee results/calibration_nhomB/report.log || true
+      - name: Nghiệm thu kết quả ghép (840 lần chạy)
+        run: python3 scripts/verify_results.py scenarios/calibration_nhomB.toml results/calibration_nhomB | tee results/calibration_nhomB/verify.log
+      - name: Gom log
+        if: always()
+        run: cp parts/part1/run_part1.log parts/part2/run_part2.log results/calibration_nhomB/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration-nhomB-final-${{ github.run_number }}
+          path: results/calibration_nhomB/
+          retention-days: 90

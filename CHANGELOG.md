@@ -142,6 +142,19 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
   không đổi; mặc định (Algorithm 4 nguyên bản) trùng `v1.1-rc2` trên 24/24 lần chạy; checker mới chấp nhận cả 234 lời giải
   pilot cũ; chạy thử kịch bản calibration với 1 seed: 84/84 lần chạy `ok` (chỉ để kiểm tra quy trình, không dùng để chọn).
 
+## v1.1-rc5 (12/12/2026) — chạy một chạm trên GitHub Actions
+
+- `.github/workflows/calibration_nhomB.yml`: đẩy mã lên là tự chạy kiểm thử (`make test`, `make regress`, checksum dữ
+  liệu), hai phần kịch bản song song trên hai máy, ghép, sinh báo cáo và nghiệm thu; kết quả ở artifact
+  `calibration-nhomB-final-<số>`. Hướng dẫn: `CHAY_TREN_GITHUB.md`.
+- `scenarios/calibration_nhomB_part1.toml`, `part2.toml`: chia 7 cấu hình thành 4 + 3, cùng instance, seed, ngân sách
+  và tham số với `calibration_nhomB.toml` (đã kiểm tra khớp).
+- `scripts/merge_results.py` (ghép các phần, từ chối trùng lần chạy) và `scripts/verify_results.py` (đủ đúng từng lần chạy,
+  mọi lần chạy `ok`, checker đạt, lời giải và báo cáo khớp SHA-256, một git revision không `+dirty`, đúng checker).
+- `VERSION`. Đã thử: `verify_results.py` cho PASS 360/360 trên kết quả nhóm A của sinh viên, bắt được lời giải bị xoá và
+  báo cáo checker bị sửa; mô phỏng hai phần thu nhỏ (14 lần chạy) → ghép → báo cáo → PASS.
+- Thuật toán không đổi so với v1.1-rc4.
+
 ### Đã bỏ
 
 - `src/experiment.rs`, `scripts/run_experiments.py`, `scripts/make_tables.py` (giao thức cũ theo đồng hồ, quét α).
