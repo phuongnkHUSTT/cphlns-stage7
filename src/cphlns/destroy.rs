@@ -52,7 +52,7 @@ pub fn d1_random_removal(state: &mut VRPState, rng: &mut Rng, target: usize) -> 
 /// `save` là chi phí tiết kiệm được khi gỡ `x` khỏi vị trí giữa `p` và `n`, tính chính xác trong `O(1)`:
 /// `c^m·(d(p,x) + d(x,n) − d(p,n))`; `gain = v_x − save` là lợi nhuận biên của `x` tại chỗ hiện tại.
 /// Nút trước của điểm dừng đầu phần dư là nút biên `v` (`start_node`), không phải kho.
-fn economic_scores(state: &VRPState) -> Vec<(usize, f64, f64)> {
+pub(crate) fn economic_scores(state: &VRPState) -> Vec<(usize, f64, f64)> {
     let now = state.current_time;
     let d = &state.dist_matrix;
     let mut out = Vec::new();

@@ -433,6 +433,11 @@ impl Simulator {
             }
         }
         self.published = assign;
+        // rc7: kế hoạch công bố phải tuân thủ chính sách cam kết (bất biến; phải bằng 0).
+        if !self.state.validate_commitment_policy() {
+            self.stats.commitment_violations += 1;
+            eprintln!("[BẤT BIẾN VỠ] [{}] t={:.1}: kế hoạch công bố vi phạm chính sách cam kết", self.label, self.state.current_time);
+        }
         let (acc_ids, rej_ids): (Vec<usize>, Vec<usize>) =
             new_requests.iter().map(|&(i, _)| i).partition(|&i| self.state.class[i] != RequestClass::Rejected);
         if let Some(log) = self.plan_log.as_mut() {

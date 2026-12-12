@@ -149,12 +149,67 @@ pub fn jcar_traced(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng
         super::par::par(&mut work, rel, params);
         return Some(work);
     }
+    // rc7 M5 (Equal-priority repair, thích nghi từ RIPP-1 + ITSR-2 của Li et al. 2016): cam kết và đơn mới nằm chung một tập ứng
+    // viên, xếp theo cùng điểm `v_i − ΔC_i` (vị trí rẻ nhất của mỗi yêu cầu). Cam kết luôn được xét (điểm âm cũng vậy), đơn mới chỉ
+    // khi điểm vượt `ε_P`. Mỗi bước chèn ứng viên điểm cao nhất (hoà thì mã nhỏ). Không ưu tiên cam kết tới hạn, không forward
+    // checking, không quay lui, không veto. Có cam kết hết vị trí thì huỷ. Chèn hết cam kết thì PAR như M1–M4.
+    // `v_i` của cam kết chỉ là điểm xếp hạng cho bước tái thiết, không phải doanh thu mới.
+    if mode == JcarMode::EqualPriority {
+        loop {
+            if crate::deadline::expired("jcar") {
+                return None;
+            }
+            let pending = work.unassigned_committed();
+            if pending.is_empty() {
+                break;
+            }
+            let mut best: Option<(f64, usize, crate::insertion::Position)> = None;
+            let consider = |score: f64, id: usize, pos: crate::insertion::Position, best: &mut Option<(f64, usize, crate::insertion::Position)>| {
+                if best.as_ref().is_none_or(|(b, bid, _)| score > *b || (score == *b && id < *bid)) {
+                    *best = Some((score, id, pos));
+                }
+            };
+            for &i in &pending {
+                let Some(pos) = feasible_positions(&work, i).into_iter().next() else {
+                    trace.dead_end = true;
+                    return None;
+                };
+                consider(work.requests[i].value - pos.delta_cost, i, pos, &mut best);
+            }
+            for i in work.unassigned_new() {
+                if let Some(pos) = feasible_positions(&work, i).into_iter().next() {
+                    let score = work.requests[i].value - pos.delta_cost;
+                    if score > params.eps_profit {
+                        consider(score, i, pos, &mut best);
+                    }
+                }
+            }
+            let (_, id, pos) = best?;
+            if !apply(&mut work, id, &pos) {
+                return None;
+            }
+            if work.class[id] == RequestClass::New {
+                work.admission[id] = Admission::Single;
+                trace.target_inserted |= id == target;
+            }
+        }
+        super::par::par(&mut work, rel, params);
+        return Some(work);
+    }
     // M2 bỏ forward checking (không kiểm cam kết còn chỗ, không ưu tiên cam kết tới hạn).
     let forward_check = mode != JcarMode::NoForwardCheck;
+    // rc7: chỉ M4 (có quay lui) mới lưu điểm quay lui; M2, M3 bỏ hẳn chi phí này (kết quả không đổi vì chúng không quay lui).
+    let keep_checkpoints = mode == JcarMode::Full;
+    let advance = |work: &mut VRPState, probe: VRPState, reqs: Vec<usize>, checkpoints: &mut Vec<(VRPState, Vec<usize>)>| {
+        let old = std::mem::replace(work, probe);
+        if keep_checkpoints {
+            checkpoints.push((old, reqs));
+        }
+    };
     // B6: thử chèn `j*` ngay sau bước gỡ, trước mọi cam kết (kèm điểm quay lui).
     if variant.target_first {
         if let Some(probe) = try_insert_target(&work, target, &veto.0, params, forward_check) {
-            checkpoints.push((std::mem::replace(&mut work, probe), vec![target]));
+            advance(&mut work, probe, vec![target], &mut checkpoints);
             trace.target_inserted = true;
         }
     }
@@ -209,12 +264,21 @@ pub fn jcar_traced(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng
         if variant.original_selection() {
             if let Some((new_req, pos, profit)) = par::best_single_admission(&work, params, &veto.0) {
                 if profit > params.eps_profit {
-                    let mut probe = work.clone();
-                    if apply(&mut probe, new_req, &pos) && (!forward_check || all_commitments_still_placeable(&probe)) {
-                        probe.admission[new_req] = Admission::Single;
-                        checkpoints.push((std::mem::replace(&mut work, probe), vec![new_req]));
-                        trace.target_inserted |= new_req == target;
-                        continue;
+                    if !forward_check {
+                        // M2: không kiểm gì trước khi chèn nên chèn thẳng (apply nguyên tử: thất bại thì `work` không đổi).
+                        if apply(&mut work, new_req, &pos) {
+                            work.admission[new_req] = Admission::Single;
+                            trace.target_inserted |= new_req == target;
+                            continue;
+                        }
+                    } else {
+                        let mut probe = work.clone();
+                        if apply(&mut probe, new_req, &pos) && all_commitments_still_placeable(&probe) {
+                            probe.admission[new_req] = Admission::Single;
+                            advance(&mut work, probe, vec![new_req], &mut checkpoints);
+                            trace.target_inserted |= new_req == target;
+                            continue;
+                        }
                     }
                 }
             }
@@ -222,7 +286,7 @@ pub fn jcar_traced(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng
             // B6: `j*` (nếu chưa chèn và chưa bị cấm) được thử trước mọi đơn mới khác.
             if variant.target_first {
                 if let Some(probe) = try_insert_target(&work, target, &veto.0, params, forward_check) {
-                    checkpoints.push((std::mem::replace(&mut work, probe), vec![target]));
+                    advance(&mut work, probe, vec![target], &mut checkpoints);
                     trace.target_inserted = true;
                     continue;
                 }
@@ -233,12 +297,20 @@ pub fn jcar_traced(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng
                 if cand.marginal_profit <= params.eps_profit {
                     continue;
                 }
-                let mut probe = work.clone();
-                if cand.apply(&mut probe) && (!forward_check || all_commitments_still_placeable(&probe)) {
-                    let members = cand.members();
+                let members = cand.members();
+                let inserted = if forward_check {
+                    let mut probe = work.clone();
+                    let ok = cand.apply(&mut probe) && all_commitments_still_placeable(&probe);
+                    if ok {
+                        advance(&mut work, probe, members.clone(), &mut checkpoints);
+                    }
+                    ok
+                } else {
+                    cand.apply(&mut work)
+                };
+                if inserted {
                     trace.target_inserted |= members.contains(&target);
                     trace.pair_insertions += usize::from(members.len() == 2);
-                    checkpoints.push((std::mem::replace(&mut work, probe), members));
                     continue 'outer;
                 }
             }

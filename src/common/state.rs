@@ -180,6 +180,14 @@ impl VRPState {
         }
     }
 
+    /// rc7: mọi cam kết đang được xếp đều nằm trên xe chính sách cho phép (Fully-flexible luôn đúng).
+    pub fn validate_commitment_policy(&self) -> bool {
+        if self.policy == CommitmentPolicy::Flexible {
+            return true;
+        }
+        self.assignment().iter().enumerate().all(|(r, a)| a.is_none_or(|(m, i)| self.vehicle_allowed(r, m, i)))
+    }
+
     /// rc6: xe đang phục vụ từng yêu cầu (kể cả phần đã thực thi); `None` nếu không nằm trên chuyến nào.
     pub fn assignment(&self) -> Vec<Option<(VehicleType, usize)>> {
         let mut out = vec![None; self.requests.len()];

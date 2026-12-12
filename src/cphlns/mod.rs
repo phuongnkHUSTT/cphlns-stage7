@@ -13,6 +13,7 @@
 //!
 //! Kiểu và hàm chính: `solve_epoch`, `Method` (ba phương pháp của Bảng 4), `EpochStats`, `RequestLevelSet` (tập `B`).
 
+pub mod alns;
 pub mod destroy;
 pub mod jcar;
 pub mod localsearch;
@@ -26,7 +27,7 @@ use repair::{RepairOutcome, RepairRule};
 use std::time::Instant;
 
 /// Số lượt tìm kiếm cục bộ tối đa mỗi vòng lặp (đặc tả: "bounded local search").
-const LOCAL_SEARCH_PASSES: usize = 3;
+pub(crate) const LOCAL_SEARCH_PASSES: usize = 3;
 
 // -----------------------------------------------------------------------------
 // Thống kê và phương pháp: bộ đếm của một epoch và ba cấu hình của Bảng 4
@@ -119,6 +120,54 @@ pub struct EpochStats {
     /// PAR-S-EXP: số lần chèn thử đơn lỗ và số lần được giữ lại.
     pub exp_trials: usize,
     pub exp_success: usize,
+    /// rc7: thống kê giải thích cơ chế JCAR, tách theo ứng viên JCAR có giữ đơn mục tiêu (`[0]`) hay không (`[1]`). Mọi thay đổi
+    /// so với lời giải hiện tại ngay trước khi xét chấp nhận; doanh thu = tổng `v_i` các đơn mới đang được xếp, chi phí = tổng chi phí.
+    pub jcar_mech: [JcarMech; 2],
+    /// rc7: ứng viên vi phạm chính sách cam kết bị loại trước khi xét chấp nhận (phải bằng 0).
+    pub policy_violations: usize,
+    // rc7 ALNS-DAOB-inspired (chỉ có nghĩa ở `Method::AlnsDaob`).
+    /// Số lần sửa chữa không xếp lại được mọi cam kết (ứng viên không khả thi, bị loại).
+    pub alns_infeasible: usize,
+    /// Số vòng dùng meta-destroy (hai toán tử phá huỷ).
+    pub alns_meta_destroy: usize,
+    /// Số lần gọi từng toán tử phá huỷ (random, least profit, least paid, most expensive, Shaw, price similarity) và sửa chữa
+    /// (greedy, regret-2).
+    pub alns_destroy_calls: [usize; 6],
+    pub alns_repair_calls: [usize; 2],
+    /// Số vòng dùng chính sách mã 1 của từng nhóm (RRP1, RIPP1, ITSR1).
+    pub alns_code1: [usize; 3],
+}
+
+/// rc7: bộ đếm cơ chế JCAR của một nhóm ứng viên (có / không giữ đơn mục tiêu).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JcarMech {
+    /// Số ứng viên hoàn chỉnh JCAR trả về.
+    pub candidates: usize,
+    /// Số ứng viên được SA chấp nhận.
+    pub accepted: usize,
+    /// Số ứng viên tạo lời giải tốt nhất mới.
+    pub best: usize,
+    /// Tổng thay đổi doanh thu (`Σ v_i` đơn mới được xếp) và chi phí định tuyến của các ứng viên được chấp nhận.
+    pub drev_accepted: f64,
+    pub dcost_accepted: f64,
+    /// Như trên, của các ứng viên tạo lời giải tốt nhất mới.
+    pub drev_best: f64,
+    pub dcost_best: f64,
+    /// Tổng số đơn mới khác (không phải đơn mục tiêu) được xếp thêm so với lời giải hiện tại, ở các ứng viên được chấp nhận.
+    pub other_new_accepted: usize,
+}
+
+impl JcarMech {
+    fn add(&mut self, o: &JcarMech) {
+        self.candidates += o.candidates;
+        self.accepted += o.accepted;
+        self.best += o.best;
+        self.drev_accepted += o.drev_accepted;
+        self.dcost_accepted += o.dcost_accepted;
+        self.drev_best += o.drev_best;
+        self.dcost_best += o.dcost_best;
+        self.other_new_accepted += o.other_new_accepted;
+    }
 }
 
 /// rc6: số cam kết Flexible của `after` nằm trên xe khác so với `before`: `(đổi xe cùng loại, xe tải → drone, drone → xe tải)`.
@@ -187,6 +236,21 @@ impl EpochStats {
         self.par_pair_insertions += o.par_pair_insertions;
         self.exp_trials += o.exp_trials;
         self.exp_success += o.exp_success;
+        for k in 0..2 {
+            self.jcar_mech[k].add(&o.jcar_mech[k]);
+        }
+        self.policy_violations += o.policy_violations;
+        self.alns_infeasible += o.alns_infeasible;
+        self.alns_meta_destroy += o.alns_meta_destroy;
+        for k in 0..6 {
+            self.alns_destroy_calls[k] += o.alns_destroy_calls[k];
+        }
+        for k in 0..2 {
+            self.alns_repair_calls[k] += o.alns_repair_calls[k];
+        }
+        for k in 0..3 {
+            self.alns_code1[k] += o.alns_code1[k];
+        }
     }
 }
 
@@ -201,6 +265,8 @@ pub enum Method {
     Full,
     /// Biến thể đo (ablation REV-10, không thuộc đặc tả): Greedy-PAR rồi một lượt cải thiện cục bộ `local_improve`.
     GreedyParLs,
+    /// rc7: baseline ALNS-DAOB-inspired (Li et al. 2016), xem `alns.rs`.
+    AlnsDaob,
 }
 
 impl Method {
@@ -211,6 +277,7 @@ impl Method {
             Method::Standard => "CP-HLNS-Std",
             Method::Full => "Full CP-HLNS",
             Method::GreedyParLs => "Greedy-PAR+LS",
+            Method::AlnsDaob => "ALNS-DAOB",
         }
     }
 }
@@ -267,6 +334,9 @@ impl RequestLevelSet {
 /// kiểm bit-chính-xác), hoặc khi `q̂(S) = 0`. Mọi so sánh lợi nhuận trong epoch dùng `P_h` (`incremental_profit`),
 /// không dùng `profit()`, vì `θ_0` được định nghĩa trên thang `P_h`.
 pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: u32) -> (VRPState, EpochStats) {
+    if method == Method::AlnsDaob {
+        return alns::solve_epoch_alns(state, params, seed);
+    }
     let started = Instant::now();
     // A2: hạn chót cho mọi thành phần của lần họp này (kể cả PAR khởi tạo); vô hạn ở chế độ Fixed-Iteration.
     let _deadline = crate::deadline::start(started, params.epoch_time_limit);
@@ -374,12 +444,21 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
 
         // Khối chung cho cả hai nhánh (dòng 7–8 và 17–21): PAR, cải thiện cục bộ, chấp nhận SA, cập nhật `S^best`.
         let mut new_best = false;
+        let mut has_candidate = has_candidate;
         if has_candidate {
-            stats.candidates += 1;
             if needs_par {
                 par::par(&mut work, &rel, params);
             }
             localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
+            // rc7: lưới an toàn cho chính sách cam kết; ứng viên vi phạm bị loại (bộ đếm phải bằng 0).
+            if !work.validate_commitment_policy() {
+                debug_assert!(false, "ứng viên vi phạm chính sách cam kết");
+                stats.policy_violations += 1;
+                has_candidate = false;
+            }
+        }
+        if has_candidate {
+            stats.candidates += 1;
             debug_assert!(work.is_complete(), "ứng viên phải phủ đủ cam kết");
             debug_assert!(work.validate_global(), "ứng viên vi phạm ràng buộc toàn cục");
 
@@ -408,6 +487,24 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
                 let net = served(&work) - served(&current);
                 stats.jcar_net_served += net;
                 stats.jcar_profit_gain += delta;
+                // rc7: thống kê cơ chế, tách theo ứng viên có giữ đơn mục tiêu hay không.
+                let kept = jcar_target.is_some_and(|t| work.is_served(t));
+                let m = &mut stats.jcar_mech[usize::from(!kept)];
+                let drev = work.admitted_new_value() - current.admitted_new_value();
+                let dcost = work.total_cost() - current.total_cost();
+                m.candidates += 1;
+                if new_best {
+                    m.best += 1;
+                    m.drev_best += drev;
+                    m.dcost_best += dcost;
+                }
+                if accept {
+                    m.accepted += 1;
+                    m.drev_accepted += drev;
+                    m.dcost_accepted += dcost;
+                    m.other_new_accepted +=
+                        current.unassigned_new().into_iter().filter(|&i| Some(i) != jcar_target && work.is_served(i)).count();
+                }
                 if accept {
                     stats.jcar_accepted += 1;
                     stats.jcar_new_gain += usize::from(current.unassigned_new().into_iter().any(|i| work.is_served(i)));

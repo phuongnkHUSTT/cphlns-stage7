@@ -50,13 +50,14 @@ fn usage() {
         "\
 Bài toán lấy hàng động về depot với xe tải và drone độc lập — CP-HLNS (Rust)
 
-  --run <tệp.json> method=greedy|std|full seed=N (iters=N | time=GIÂY) [delta=GIÂY gamma= njcar= nanc= k= epochs=H out=lời_giải.json]
+  --run <tệp.json> method=greedy|std|full|alns seed=N (iters=N | time=GIÂY) [delta=GIÂY gamma= njcar= nanc= k= epochs=H out=lời_giải.json]
         Một lần chạy. iters= ngân sách số vòng lặp tối đa mỗi lần họp (Fixed-Iteration); time= giới hạn thời gian mỗi lần họp
         (Fixed-Time). delta= ghi đè Δ của tệp; tệp không có Δ thì dùng lưới cũ t_h = hT/H (epochs=H, mặc định 40).
         In một dòng JSON số đo; out= ghi lời giải đầy đủ cho scripts/check_solution.py.
         Ablation và nhóm B: sa=0 (bỏ SA), jcar=0 (bỏ JCAR), jcar_target=1 (B6 ưu tiên j*), jcar_topk=K (B7), jcar_pairs=1 (B8).
         rc6: jcar_mode=1|2|3|4 (M1 mandatory-first, M2 không forward check, M3 không quay lui, M4 JCAR gốc; mặc định 4),
         policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
+        rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta=.
 
   --convert <tệp.json> [out=tệp_ra.json]
         In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
@@ -186,6 +187,7 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "greedy" => Method::GreedyPar,
         "std" => Method::Standard,
         "full" => Method::Full,
+        "alns" => Method::AlnsDaob,
         other => return Err(format!("method không hợp lệ: {}", other)),
     };
     let base = config::AlgoParams::calibrated();
@@ -220,6 +222,12 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         commitment_policy: config::CommitmentPolicy::from_code(args.usize("policy", 0))
             .ok_or("policy phải là 0 (fully-flexible), 1 (mode-fixed) hoặc 2 (vehicle-fixed)")?,
         par_exp_trials: args.usize("par_exp", 0),
+        alns: config::AlnsParams {
+            rho: args.f64("arho", base.alns.rho),
+            segment: args.usize("aseg", base.alns.segment).max(1),
+            eta: args.f64("aeta", base.alns.eta).clamp(0.0, 1.0),
+            meta_delta: args.usize("adelta", base.alns.meta_delta),
+        },
         ..base
     };
     let seed = args.usize("seed", 42) as u32;
@@ -266,6 +274,11 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "jcar_dead_end": stats.search.jcar_dead_end,
         "par_pair_evals": stats.search.par_pair_evals, "par_pair_insertions": stats.search.par_pair_insertions,
         "exp_trials": stats.search.exp_trials, "exp_success": stats.search.exp_success, "exp_accepted": stats.exp_accepted,
+        "policy_violations": stats.search.policy_violations,
+        "alns_rho": params.alns.rho, "alns_segment": params.alns.segment, "alns_eta": params.alns.eta, "alns_delta": params.alns.meta_delta,
+        "alns_infeasible": stats.search.alns_infeasible, "alns_meta_destroy": stats.search.alns_meta_destroy,
+        "alns_destroy_calls": stats.search.alns_destroy_calls, "alns_repair_calls": stats.search.alns_repair_calls,
+        "alns_rrp1": stats.search.alns_code1[0], "alns_ripp1": stats.search.alns_code1[1], "alns_itsr1": stats.search.alns_code1[2],
         "profit": p.net(), "value": p.value, "cost": p.cost,
         "accepted": stats.accepted, "rejected": stats.rejected,
         "epochs": stats.epochs, "iterations": stats.search.iterations,
@@ -289,9 +302,22 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "overrun_max": over.iter().copied().fold(0.0, f64::max), "overrun_epochs": over.iter().filter(|&&x| x > 0.0).count(),
         "wall_time": wall,
     });
+    // rc7: thống kê cơ chế JCAR, `tk` = ứng viên giữ đơn mục tiêu, `nt` = không giữ.
+    let mut summary = summary;
+    for (tag, m) in [("tk", &stats.search.jcar_mech[0]), ("nt", &stats.search.jcar_mech[1])] {
+        let obj = summary.as_object_mut().expect("summary là object");
+        obj.insert(format!("jcar_{}_cand", tag), m.candidates.into());
+        obj.insert(format!("jcar_{}_acc", tag), m.accepted.into());
+        obj.insert(format!("jcar_{}_best", tag), m.best.into());
+        obj.insert(format!("jcar_{}_drev_acc", tag), m.drev_accepted.into());
+        obj.insert(format!("jcar_{}_dcost_acc", tag), m.dcost_accepted.into());
+        obj.insert(format!("jcar_{}_drev_best", tag), m.drev_best.into());
+        obj.insert(format!("jcar_{}_dcost_best", tag), m.dcost_best.into());
+        obj.insert(format!("jcar_{}_other_new_acc", tag), m.other_new_accepted.into());
+    }
     if let Some(out) = out {
         let solution = serde_json::json!({
-            "format": "cphlns-solution-1",
+            "format": "cphlns-solution-2",
             "summary": summary,
             "source_ids": loaded.source_ids,
             "decision_times": sim.decision_times(),

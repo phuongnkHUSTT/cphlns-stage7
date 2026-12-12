@@ -110,6 +110,28 @@ pub struct AlgoParams {
     pub commitment_policy: CommitmentPolicy,
     /// rc6 PAR-S-EXP: số lần chèn thử một đơn lỗ tối đa trong mỗi lần gọi PAR (`0` = tắt, đúng Algorithm 3).
     pub par_exp_trials: usize,
+    /// rc7: tham số của baseline ALNS-DAOB-inspired (chỉ dùng ở `Method::AlnsDaob`).
+    pub alns: AlnsParams,
+}
+
+/// rc7: tham số ALNS-DAOB-inspired; mặc định theo Bảng 3 của Li et al. (2016) cho cỡ trung bình (`ρ = 0,2`, 100 vòng mỗi phân đoạn,
+/// `η = 0,8`, meta-destroy sau `δ = 100` vòng không cải thiện). Phải hiệu chỉnh trên 12 instance calibration trước khi so sánh.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlnsParams {
+    /// `ρ`: tỉ lệ gỡ, mỗi toán tử phá huỷ gỡ `⌈ρ·n⌉` yêu cầu.
+    pub rho: f64,
+    /// `n_iters`: số vòng mỗi phân đoạn (cập nhật trọng số, tìm kiếm cục bộ chọn lọc, tính lại `P2`).
+    pub segment: usize,
+    /// `η`: hệ số phản ứng của trọng số toán tử.
+    pub eta: f64,
+    /// `δ`: số vòng liên tiếp không cải thiện `S^best` để chuyển sang meta-destroy.
+    pub meta_delta: usize,
+}
+
+impl Default for AlnsParams {
+    fn default() -> Self {
+        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100 }
+    }
 }
 
 /// rc6 (RQ1): quyền tái phân công một cam kết sau epoch nó được nhận. "Phương tiện được gán" là phương tiện phục vụ đơn trong
@@ -151,7 +173,7 @@ impl CommitmentPolicy {
 pub enum JcarMode {
     /// M1 Mandatory-first (≈ RIPP-2 của Li et al. 2016): chèn lại hết cam kết theo R3 rồi mới PAR.
     MandatoryFirst,
-    /// M2 Li-inspired (≈ RIPP-1): chèn xen kẽ; đơn mới có lãi được chèn ngay, không kiểm cam kết còn chỗ, không ưu tiên cam kết tới
+    /// M2 Unprotected interleaved repair: chèn xen kẽ; đơn mới có lãi được chèn ngay, không kiểm cam kết còn chỗ, không ưu tiên cam kết tới
     /// hạn; có cam kết hết chỗ thì huỷ.
     NoForwardCheck,
     /// M3 Forward-checking: như M4 (kiểm cam kết còn chỗ trước khi chèn đơn mới, chèn ngay cam kết tới hạn) nhưng không quay lui:
@@ -160,16 +182,21 @@ pub enum JcarMode {
     /// M4 JCAR gốc (Algorithm 4): chèn xen kẽ, forward checking, quay lui + veto.
     #[default]
     Full,
+    /// M5 Equal-priority repair (rc7; thích nghi từ RIPP-1 + ITSR-2 của Li et al. 2016): cam kết và đơn mới chung một tập ứng viên,
+    /// xếp theo cùng điểm `v_i − ΔC_i`; cam kết xét bất kể dấu, đơn mới chỉ khi điểm vượt `ε_P`; không ưu tiên cam kết tới hạn,
+    /// không forward checking, không quay lui, không veto.
+    EqualPriority,
 }
 
 impl JcarMode {
-    /// Mã số dùng trên dòng lệnh và trong kịch bản: `1`…`4` ứng với M1…M4.
+    /// Mã số dùng trên dòng lệnh và trong kịch bản: `1`…`5` ứng với M1…M5.
     pub fn from_code(code: usize) -> Option<Self> {
         match code {
             1 => Some(Self::MandatoryFirst),
             2 => Some(Self::NoForwardCheck),
             3 => Some(Self::NoRollback),
             4 => Some(Self::Full),
+            5 => Some(Self::EqualPriority),
             _ => None,
         }
     }
@@ -179,6 +206,7 @@ impl JcarMode {
             Self::NoForwardCheck => 2,
             Self::NoRollback => 3,
             Self::Full => 4,
+            Self::EqualPriority => 5,
         }
     }
 }
@@ -212,7 +240,7 @@ impl JcarVariant {
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0 }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100 } }
     }
 }
 
