@@ -1,6 +1,6 @@
-# PHẦN 3/3 của calibration_c1c2.toml: cấu hình PAR_S, PAR_S_EXP. Workflow chạy ba phần song song rồi ghép; kết quả ghép phải đủ 720 lần chạy.
+# PHẦN 3/3 của calibration_c1c2.toml: cấu hình PAR_S_EXP. Workflow chạy ba phần song song rồi ghép; kết quả ghép phải đủ 600 lần chạy.
 name = "calibration_c1c2"
-description = "C1 JCAR mechanisms M1-M4 and C2 admission mechanisms on frozen Solomon V3 calibration"
+description = "C1 JCAR mechanisms M1-M3 and C2 admission mechanisms on frozen Solomon V3 calibration (reference M4 = calibration_nhomB full_goc)"
 seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 output_dir = "results/calibration_c1c2_part3"
 budget_mode = "fixed_iteration"
@@ -13,10 +13,6 @@ gamma = 0.25
 n_jcar = 27
 n_anc = 8
 k = 4
-
-[[configs]]
-label = "PAR_S"
-n_anc = 0
 
 [[configs]]
 label = "PAR_S_EXP"

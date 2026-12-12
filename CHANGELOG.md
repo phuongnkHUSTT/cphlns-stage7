@@ -185,8 +185,9 @@ phương pháp × 2 seed) và 18/18 lần chạy biến thể nhóm B (so mọi 
 - **Checker** (`check_solution.py`): kiểm chính sách cam kết trên mọi kế hoạch công bố và lời giải cuối; tính lại độc lập ba bộ
   đếm `plan_*` và so với số solver báo. `test_checker.py` thêm 3 ca đột biến (24/24 đạt).
 - **Kịch bản**: `pilot_rq1.toml` (6 pilot × 3 chính sách × 5 seed = 90 lần chạy); `calibration_c1c2.toml` (12 calibration ×
-  10 seed × {M4_full_goc, M1, M2, M3, PAR_S, PAR_S_EXP} = 720 lần chạy) và ba phần `calibration_c1c2_part1..3.toml`.
-  `M4_full_goc` trùng cấu hình `full_goc` của `calibration_nhomB` nên hai kết quả phải trùng từng lần chạy.
+  10 seed × {M1, M2, M3, PAR_S, PAR_S_EXP} = 600 lần chạy) và ba phần `calibration_c1c2_part1..3.toml`. Tham chiếu M4 (JCAR gốc,
+  cũng là PAR-SP-R mặc định) không chạy lại: dùng `full_goc` của `calibration_nhomB` (cùng instance, seed, tham số, ngân sách; mã
+  mặc định rc6 trùng rc5 từng lần chạy) để khỏi tốn 120 lần chạy trên GitHub.
 - **Workflow** `.github/workflows/rc6.yml` (tên `cphlns-rc6`): đẩy mã là chạy kiểm thử, rồi song song pilot RQ1, C1+C2 (ba phần)
   và calibration nhóm B (hai phần) nếu repo chưa có lần chạy nào của workflow `calibration-nhomB` đang chạy hoặc đã thành công;
   ghép, báo cáo, nghiệm thu từng kịch bản. `calibration_nhomB.yml` từ nay chỉ chạy tay, để đẩy rc6 lên repo đã chạy rc5 không chạy lại 840 lần.
@@ -196,7 +197,7 @@ phương pháp × 2 seed) và 18/18 lần chạy biến thể nhóm B (so mọi 
   trọn chân trời một pilot với ba chính sách (Vehicle-fixed: 0 tái phân công; Mode-fixed: 0 đổi phương thức); M1–M3 không quay
   lui, có ca M4 cứu được nhờ quay lui mà M3 phải huỷ; M1 không chèn xen kẽ; mọi tổ hợp B6–B8 × M1–M4 phủ đủ cam kết; PAR-S-EXP
   nhận được cặp lỗ-khi-đi-riêng mà PAR-S bỏ, và không giữ lời giải kém hơn. Mô phỏng thu nhỏ quy trình workflow (RQ1 6 lần chạy;
-  C1+C2 ba phần × 4 lần chạy → ghép → báo cáo → nghiệm thu): PASS.
+  C1+C2 ba phần → ghép → báo cáo → nghiệm thu): PASS.
 
 ### Đã bỏ
 

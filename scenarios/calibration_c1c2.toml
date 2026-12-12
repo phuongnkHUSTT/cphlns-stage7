@@ -1,10 +1,11 @@
-# rc6, calibration C1 + C2 (chỉ calibration, không phải benchmark chính thức): 12 instance calibration V3 × 10 seed × 6 cấu hình = 720
+# rc6, calibration C1 + C2 (chỉ calibration, không phải benchmark chính thức): 12 instance calibration V3 × 10 seed × 5 cấu hình = 600
 # lần chạy, Full CP-HLNS, N = 1 000, γ = 0,25, n_JCAR = 27, n_anc = 8, K = 4.
-# C1 (cơ chế JCAR): M4_full_goc = JCAR gốc (= PAR-SP-R mặc định, trùng cấu hình full_goc của calibration_nhomB nên kết quả phải trùng
-# từng lần chạy), M1 mandatory-first, M2 không forward check, M3 không quay lui.
-# C2 (cơ chế nhận đơn): PAR-SP-R = M4_full_goc, PAR_S (n_anc = 0), PAR_S_EXP (n_anc = 0, tối đa 3 lần chèn thử mỗi lần gọi PAR).
+# C1 (cơ chế JCAR): M1 mandatory-first, M2 không forward check, M3 không quay lui. C2 (cơ chế nhận đơn): PAR_S (n_anc = 0),
+# PAR_S_EXP (n_anc = 0, tối đa 3 lần chèn thử mỗi lần gọi PAR).
+# Tham chiếu M4 (JCAR gốc) = PAR-SP-R mặc định = cấu hình `full_goc` của calibration_nhomB (cùng instance, seed, tham số, ngân sách;
+# mã mặc định của rc6 cho kết quả trùng rc5 từng lần chạy), nên KHÔNG chạy lại ở đây: khi phân tích ghép với full_goc của nhóm B.
 name = "calibration_c1c2"
-description = "C1 JCAR mechanisms M1-M4 and C2 admission mechanisms on frozen Solomon V3 calibration"
+description = "C1 JCAR mechanisms M1-M3 and C2 admission mechanisms on frozen Solomon V3 calibration (reference M4 = calibration_nhomB full_goc)"
 seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 output_dir = "results/calibration_c1c2"
 budget_mode = "fixed_iteration"
@@ -17,9 +18,6 @@ gamma = 0.25
 n_jcar = 27
 n_anc = 8
 k = 4
-
-[[configs]]
-label = "M4_full_goc"
 
 [[configs]]
 label = "M1"

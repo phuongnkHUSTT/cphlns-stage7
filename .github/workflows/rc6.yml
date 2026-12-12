@@ -1,6 +1,6 @@
 # rc6: chạy tự động khi đẩy mã lên nhánh main/master, hoặc bấm "Run workflow" trong tab Actions.
 #   1) kiểm thử + hồi quy;
-#   2) song song: pilot RQ1 (90 lần chạy), calibration C1 + C2 (720 lần chạy, ba phần), và calibration nhóm B (840 lần chạy, hai phần)
+#   2) song song: pilot RQ1 (90 lần chạy), calibration C1 + C2 (600 lần chạy, ba phần; tham chiếu M4 lấy từ full_goc của nhóm B), và calibration nhóm B (840 lần chạy, hai phần)
 #      nếu repo chưa có lần chạy nào của workflow calibration-nhomB (đang chạy hoặc đã thành công);
 #   3) ghép, sinh báo cáo, nghiệm thu từng kịch bản.
 # Kết quả: artifact "pilot-rq1-final-<số>", "calibration-c1c2-final-<số>", "calibration-nhomB-final-<số>" (nếu chạy) và "logs-kiem-thu-<số>".
@@ -135,7 +135,7 @@ jobs:
       - name: Báo cáo
         if: always()
         run: python3 scripts/make_report.py results/calibration_c1c2 | tee results/calibration_c1c2/report.log || true
-      - name: Nghiệm thu kết quả ghép (720 lần chạy)
+      - name: Nghiệm thu kết quả ghép (600 lần chạy)
         run: python3 scripts/verify_results.py scenarios/calibration_c1c2.toml results/calibration_c1c2 | tee results/calibration_c1c2/verify.log
       - name: Gom log
         if: always()

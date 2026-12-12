@@ -50,7 +50,7 @@ sha256 = "..."
 | `pilot_v3_nsweep.toml` | khảo sát N = 500, 1 000, 2 000, 5 000 sau A1 (Std, Full) | đã ghim |
 | `calibration_nhomB.toml` | nhóm B: 7 cấu hình JCAR/SA × 12 instance calibration × 10 seed (840 lần chạy) | đã ghim |
 | `pilot_rq1.toml` | rc6 RQ1: 3 chính sách cam kết × 6 pilot × 5 seed (90 lần chạy) | đã ghim |
-| `calibration_c1c2.toml` | rc6 C1 + C2: M4, M1, M2, M3, PAR-S, PAR-S-EXP × 12 calibration × 10 seed (720 lần chạy; ba phần `_part1..3`) | đã ghim |
+| `calibration_c1c2.toml` | rc6 C1 + C2: M1, M2, M3, PAR-S, PAR-S-EXP × 12 calibration × 10 seed (600 lần chạy; ba phần `_part1..3`); tham chiếu M4 = `full_goc` của nhóm B | đã ghim |
 | `table1_gamma_njcar.toml` | Bảng 1: γ × n_JCAR (Full, 10 seed) | ghim bộ hiệu chỉnh |
 | `table2_nanc_k.toml` | Bảng 2: n_anc × K (Full, 10 seed) | γ, n_JCAR chốt từ Bảng 1; ghim bộ hiệu chỉnh |
 | `table4_methods.toml` | Bảng 4: Greedy-PAR, Std, Full | tham số chốt từ Bảng 1–2; ghim benchmark |
