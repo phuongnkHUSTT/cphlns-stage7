@@ -47,7 +47,7 @@ def main(res_dir, out_dir, parts=4):
             if k not in params[chosen]:
                 sys.exit(f"LỖI: kết quả calibration thiếu {k}")
             text = re.sub(rf'^{k} = "CHON"$', f"{k} = {params[chosen][k]}", text, flags=re.M)
-        if "CHON" in text:
+        if re.search(r"= \"CHON\"", text):
             sys.exit("LỖI: khuôn kịch bản còn chỗ CHON chưa thay")
         return text
 
