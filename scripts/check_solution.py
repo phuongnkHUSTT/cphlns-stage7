@@ -17,7 +17,7 @@ Kiểm tra:
     giờ về kho = giờ rời điểm cuối + d/v;
   * không sửa quá khứ: phần kế hoạch đã thực thi (hoặc bị khoá) trước lần họp kế tiếp phải giữ nguyên (điểm dừng, giờ khởi
     hành, giờ đến, giờ phục vụ; giờ về kho nếu cả chuyến đã khoá) ở kế hoạch lần họp kế tiếp và ở lời giải cuối;
-    lời giải cuối phải trùng kế hoạch của lần họp cuối;
+    lời giải cuối phải trùng kế hoạch của lần họp cuối; kiểm chiều ngược để không tạo hoạt động trong quá khứ;
     Phạm vi khoá: drone đã cất cánh giữ nguyên cả chuyến; xe tải đang chạy giữ nguyên các điểm dừng đến hết điểm v
     (điểm đầu tiên chưa phục vụ xong, kể cả việc phục vụ tại v);
   * doanh thu, chi phí, lợi nhuận tính lại khớp với số solver báo (bắt buộc có đủ ba trường);
@@ -430,6 +430,18 @@ def check(instance_path, solution_path, delta=None, legacy_h=40):
                 if h + 1 < len(plan_trips):
                     compare_locked(rep, w, trip, mode, t_next, inst, plan_trips[h + 1].get(vname, []), f"kế hoạch {h + 1}")
                 compare_locked(rep, w, trip, mode, t_next, inst, final_trips.get(vname, []), "lời giải cuối")
+
+    # Chiều ngược: kế hoạch mới không được tự tạo quá khứ. Dùng cùng
+    # quy ước khoá ở đúng mốc quyết định như chiều thuận (không khoá cung
+    # bắt đầu đúng mốc). So cả prefix đã thực thi/khoá, không so phần tương lai.
+    for h in range(1, min(len(plan_trips), len(times))):
+        for vname, trips in plan_trips[h].items():
+            mode = "drone" if vname.startswith("drone") else "truck"
+            previous = plan_trips[h - 1].get(vname, [])
+            for k, trip in enumerate(trips):
+                compare_locked(rep, f"plan{h}/{vname}/trip{k}/reverse",
+                               trip, mode, times[h], inst, previous,
+                               f"kế hoạch trước {h - 1}")
 
     value = sum(inst.v[i] for i in served)
     rec = {"value": value, "cost": cost, "profit": value - cost}

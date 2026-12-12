@@ -10,7 +10,7 @@ Bộ chạy:
   4. chạy bộ kiểm tra độc lập `check_solution.py` trên từng lời giải;
   5. ghi `results.csv` (mọi lần chạy, kể cả lần lỗi, có cột `status`), `manifest.json` và log; không bỏ lần chạy nào.
 
-Tuỳ chọn: `--resume` (bỏ qua lần chạy đã có kết quả trong thư mục đầu ra), `--jobs N` (ghi đè số tiến trình song song;
+Tuỳ chọn: `--resume` (chỉ bỏ qua lần chạy ok có lời giải và báo cáo checker nguyên vẹn), `--jobs N` (ghi đè số tiến trình song song;
 ở chế độ fixed_time luôn bị giới hạn bởi số lõi vật lý), `--allow-dirty` (chỉ để thử; mọi dòng CSV bị đánh dấu).
 
 Định dạng kịch bản: xem `scenarios/README.md`.
@@ -159,10 +159,34 @@ def job_id(cfg, inst, method, seed):
     return f"{cfg['label']}__{stem}__{method}__s{seed}"
 
 
+def reusable_result(row, keys, out_dir):
+    """Chỉ dùng lại kết quả thành công với hai artifact nguyên vẹn."""
+    jid = row.get("_job")
+    if not isinstance(jid, str) or jid not in keys or keys[jid] != row.get("_key"):
+        return False
+    if row.get("status") != "ok" or row.get("check_errors") != 0:
+        return False
+    try:
+        sol = os.path.join(out_dir, "solutions", jid + ".json")
+        rep = os.path.join(out_dir, "checks", jid + ".json")
+        if sha256(sol) != row.get("solution_sha256") or sha256(rep) != row.get("report_sha256"):
+            return False
+        with open(rep) as f:
+            report = json.load(f)
+        return (report.get("ok") is True and report.get("n_errors") == 0
+                and report.get("errors") == [])
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def run_job(sc, cfg, inst, method, seed, out_dir):
     jid = job_id(cfg, inst, method, seed)
     sol = os.path.join(out_dir, "solutions", jid + ".json")
     rep = os.path.join(out_dir, "checks", jid + ".json")
+    # Không cho lần chạy mới vô tình sử dụng artifact của lần chạy cũ.
+    for path in (sol, rep):
+        if os.path.exists(path):
+            os.remove(path)
     cmd = [BIN, "--run", os.path.join(ROOT, inst["path"]), f"method={method}", f"seed={seed}", f"out={sol}"]
     for k, flag in PARAM_KEYS.items():
         if k in cfg:
@@ -199,13 +223,16 @@ def run_job(sc, cfg, inst, method, seed, out_dir):
         row.update(status="check_error", error=(chk.stderr or chk.stdout).strip()[-500:])
         return jid, row
     row["check_errors"] = report.get("n_errors", len(report.get("errors", [])))
-    if report.get("ok"):
+    if chk.returncode == 0 and report.get("ok") is True and row["check_errors"] == 0 and report.get("errors") == []:
         row["status"] = "ok"
     else:
-        first = report.get("errors", [{}])[0]
+        first = (report.get("errors") or [{}])[0]
         row.update(status="check_failed", error=f"{first.get('constraint')}: {first.get('detail')} @ {first.get('where')}")
     if row.get("commitment_violations") or row.get("continuation_repairs") or row.get("split_failures"):
         row["status"] = "invariant_broken" if row["status"] == "ok" else row["status"]
+    if row["status"] == "ok":
+        row["solution_sha256"] = sha256(sol)
+        row["report_sha256"] = sha256(rep)
     if not sc.get("keep_solutions", True) and row["status"] == "ok":
         os.remove(sol)
     return jid, row
@@ -241,13 +268,20 @@ def main():
     done, stale = {}, 0
     if args.resume and os.path.exists(partial):
         for line in open(partial):
-            r = json.loads(line)
-            if keys.get(r["_job"]) == r.get("_key"):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                stale += 1
+                continue
+            if not isinstance(r, dict):
+                stale += 1
+                continue
+            if reusable_result(r, keys, out_dir):
                 done[r["_job"]] = r
             else:
                 stale += 1
         if stale:
-            print(f"--resume: bỏ {stale} kết quả cũ không khớp mã / bản dịch / bộ kiểm tra / dữ liệu / tham số hiện tại")
+            print(f"--resume: bỏ {stale} kết quả cũ không hợp lệ, thiếu artifact hoặc không khớp cấu hình")
         # viết lại nhật ký chỉ với các dòng còn dùng được
         with open(partial, "w") as f:
             for r in done.values():

@@ -13,6 +13,7 @@ build:
 	cargo build --release --locked
 
 test: build
+	python3 scripts/test_rc3.py
 	cargo test --locked
 	cargo test --release --locked
 	target/release/vrp --run dataset/Benchmark/50.20.3_r0.json method=full seed=1 iters=100 out=/tmp/_vrp_test_sol.json > /dev/null
