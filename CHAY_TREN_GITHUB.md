@@ -14,13 +14,13 @@ trong GitHub Desktop: Summary `v1.1-rc7` → Commit to master → Push origin.
 2. Chạy song song:
    - **regress**: chạy lại 120 lần Full gốc của nhóm B và 48 lần M2, M3 của rc6; phải trùng từng lần (in `PASS: 168/168`);
    - **jcarpar**: M5 (120 lần) và PAR-SP-All (60 lần);
-   - **alns** (ba máy): hiệu chỉnh ALNS-DAOB, 360 lần.
+   - **alns** (bốn máy): hiệu chỉnh ALNS-DAOB, 720 lần.
 3. **alns-select**: ghép, nghiệm thu, chọn cấu hình ALNS theo quy tắc định trước, sinh kịch bản quyết định.
 4. Chạy song song: **decision-fi** (fixed-iteration, 240 lần) và **decision-ft** (fixed-time 0,5 s mỗi lần họp, bốn máy, 600 lần;
    mọi phương pháp của một instance chạy lần lượt trên cùng một máy).
 5. **decision**: ghép, nghiệm thu, sinh hai bảng quyết định.
 
-Tổng cộng khoảng 2,5–3 giờ; dùng khoảng 500 phút trong hạn mức GitHub Actions.
+Tổng cộng khoảng 3–3,5 giờ; dùng khoảng 650 phút trong hạn mức GitHub Actions.
 
 ## Lấy kết quả
 

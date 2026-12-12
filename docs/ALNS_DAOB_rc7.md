@@ -80,10 +80,10 @@ nhuận biên âm nhất cho tới khi hết; chèn tham lam các đơn mới c�
 | `ρ` tỉ lệ gỡ | 0,2 | 0,1; 0,2; 0,3 |
 | `η` hệ số phản ứng | 0,8 | 0,2; 0,8 |
 | `n_iters` vòng mỗi phân đoạn | 100 | cố định 100 |
-| `δ` meta-destroy | 100 | cố định 100 |
+| `δ` meta-destroy | 100 | 100; 1 000 (≈ tắt khi N = 1 000) |
 | điểm `ϱ1..ϱ4` | 10, 5, 3, 1 | cố định |
 
-Hiệu chỉnh: 6 cấu hình × 12 instance calibration × 5 seed (360 lần chạy), N = 1 000. Chọn bằng `scripts/select_alns.py`: MeanRPD nhỏ
+Hiệu chỉnh: 12 cấu hình × 12 instance calibration × 5 seed (720 lần chạy), N = 1 000. Lý do thêm `δ`: Li đặt `δ = 100` cho khoảng 10⁶ vòng mỗi lần chạy; với 1 000 vòng mỗi lần họp, thử nghiệm sơ bộ cho thấy meta-destroy (hai toán tử phá huỷ) được dùng ở khoảng 84% số vòng, tức cỡ phá huỷ thực tế gần gấp đôi `ρ`. Chọn bằng `scripts/select_alns.py`: MeanRPD nhỏ
 nhất (tham chiếu = cấu hình tốt nhất của lưới ở mỗi instance), hoà thì cấu hình đứng trước. Quy tắc định trước, không chỉnh theo kết
 quả.
 

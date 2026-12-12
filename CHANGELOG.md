@@ -176,11 +176,11 @@ sánh (mọi số đo trừ thời gian); workflow chạy lại 120 lần `full_
   `test_checker.py` 28/28 ca.
 - **Bộ chạy kịch bản**: phương pháp `alns`; mỗi cấu hình có thể khai `methods`, `seeds` riêng.
 - **Kịch bản và công cụ**: `regress_rc7.toml` + `scripts/compare_reference.py` + `regress/rc7_reference.csv`; `calibration_rc7.toml`
-  (M5 10 seed, PAR-SP-All seed 1–5); `calibration_alns.toml` (+3 phần; ρ × η, 360 lần chạy); `scripts/select_alns.py` (chọn ALNS theo
+  (M5 10 seed, PAR-SP-All seed 1–5); `calibration_alns.toml` (+4 phần; ρ × η × δ, 720 lần chạy); `scripts/select_alns.py` (chọn ALNS theo
   MeanRPD nhỏ nhất, quy tắc định trước, sinh kịch bản quyết định từ hai khuôn `decision_fixed_*.template.toml`);
   `scripts/decision_table.py` (bảng quyết định, Wilcoxon so với Full M4 và với ALNS, Holm); `trial_rc7_alns_vs_full.toml` (thử nghiệm
   sơ bộ, dữ liệu thô gửi kiểm tra độc lập).
-- **Workflow** `.github/workflows/rc7.yml` (`cphlns-rc7`): kiểm thử → hồi quy, M5 + PAR-SP-All, hiệu chỉnh ALNS (song song) → chọn
+- **Workflow** `.github/workflows/rc7.yml` (`cphlns-rc7`): kiểm thử → hồi quy, M5 + PAR-SP-All, hiệu chỉnh ALNS (song song, bốn phần) → chọn
   ALNS → fixed-iteration và fixed-time 0,5 s mỗi lần họp (mọi phương pháp của một instance chạy tuần tự trên cùng máy, không giới hạn
   N) → bảng quyết định. `rc6.yml` từ nay chỉ chạy tay. Chỉ dùng 12 instance calibration.
 

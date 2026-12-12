@@ -1,7 +1,7 @@
 # rc7: chạy tự động khi đẩy mã lên nhánh main/master, hoặc bấm "Run workflow" trong tab Actions. Chỉ dùng 12 instance calibration.
 #   1) test: kiểm thử, hồi quy v1.0, checksum dữ liệu;
 #   2) song song: regress (chạy lại 168 lần của rc5/rc6, phải trùng từng lần), jcarpar (M5 120 lần + PAR-SP-All 60 lần),
-#      alns (hiệu chỉnh ALNS-DAOB-inspired, 360 lần, ba phần);
+#      alns (hiệu chỉnh ALNS-DAOB-inspired, 720 lần, bốn phần);
 #   3) alns-select: ghép, nghiệm thu, chọn cấu hình ALNS theo MeanRPD (quy tắc định trước), sinh kịch bản quyết định;
 #   4) song song: decision-fi (fixed-iteration: Greedy-PAR, ALNS 240 lần) và decision-ft (fixed-time 0,5 s/lần họp, mọi phương pháp
 #      của một instance chạy tuần tự trên cùng máy, 600 lần, bốn phần);
@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,11 +140,11 @@ jobs:
         with:
           pattern: alns-part*
           path: parts
-      - name: Ghép ba phần
-        run: python3 scripts/merge_results.py scenarios/calibration_alns.toml results/calibration_alns parts/alns-part1 parts/alns-part2 parts/alns-part3
+      - name: Ghép bốn phần
+        run: python3 scripts/merge_results.py scenarios/calibration_alns.toml results/calibration_alns parts/alns-part1 parts/alns-part2 parts/alns-part3 parts/alns-part4
       - name: Báo cáo
         run: python3 scripts/make_report.py results/calibration_alns | tee results/calibration_alns/report.log
-      - name: Nghiệm thu (360 lần chạy)
+      - name: Nghiệm thu (720 lần chạy)
         run: python3 scripts/verify_results.py scenarios/calibration_alns.toml results/calibration_alns | tee results/calibration_alns/verify.log
       - name: Chọn cấu hình ALNS và sinh kịch bản quyết định
         run: python3 scripts/select_alns.py results/calibration_alns decision 4 | tee results/calibration_alns/select.log

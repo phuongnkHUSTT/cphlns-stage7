@@ -1,6 +1,6 @@
-# PHẦN 2/3 của calibration_alns.toml.
+# PHẦN 2/4 của calibration_alns.toml.
 name = "calibration_alns"
-description = "ALNS-DAOB-inspired parameter calibration (rho x eta) on frozen Solomon V3 calibration"
+description = "ALNS-DAOB-inspired parameter calibration (rho x eta x delta) on frozen Solomon V3 calibration"
 budget_mode = "fixed_iteration"
 max_iterations = 1000
 methods = ["alns"]
@@ -14,18 +14,24 @@ n_jcar = 27
 n_anc = 8
 k = 4
 alns_segment = 100
+
+[[configs]]
+label = "rho0.2_eta0.8_delta100"
+alns_rho = 0.2
+alns_eta = 0.8
 alns_delta = 100
 
 [[configs]]
-label = "rho0.2_eta0.2"
-alns_rho = 0.2
+label = "rho0.3_eta0.2_delta100"
+alns_rho = 0.3
 alns_eta = 0.2
+alns_delta = 100
 
 [[configs]]
-label = "rho0.2_eta0.8"
-alns_rho = 0.2
+label = "rho0.3_eta0.8_delta100"
+alns_rho = 0.3
 alns_eta = 0.8
-
+alns_delta = 100
 
 [[instances]]
 path = "dataset/solomon_v3/calibration/C102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
@@ -74,3 +80,4 @@ sha256 = "99e3a2f5fcba0318548d043ac3f844f11f674b66b3d54c210de3dc214aca4ca4"
 [[instances]]
 path = "dataset/solomon_v3/calibration/RC205_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
 sha256 = "78fd8ed6c9ed3fd72bcce297f00f1944329dc5adae533cb6b87808329ce9f88d"
+
