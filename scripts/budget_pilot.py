@@ -46,21 +46,24 @@ def main(res_dir, out, threshold=1000):
                 continue
             ep[key].append(e)
     keys = sorted(runs, key=lambda k: (k[0], k[1]))
-    lines = ["# Pilot ngân sách fixed-time", "", f"Ngưỡng vòng: {threshold}. Số vòng = vòng tìm kiếm thực sự (`search_iterations`) mỗi lần họp.", "",
+    lines = ["# Pilot ngân sách fixed-time", "", f"Ngưỡng vòng: {threshold}. Số vòng = vòng tìm kiếm thực sự (`search_iterations`) mỗi lần họp; số vòng, P10/P50/P90 và "
+             "phân đoạn tính trên các lần họp KHÔNG dừng sớm (dừng sớm = hết yêu cầu gỡ được, báo ở cột riêng).", "",
              "| Phương pháp | τ (s) | Lần họp | Vòng TB | P10 | P50 | P90 | Đạt ≥ ngưỡng (không dừng sớm) | Dừng sớm | Phân đoạn ALNS TB | "
-             "Lần họp chưa xong phân đoạn đầu | Vượt ngân sách (lần / TB / max, ms) | Khởi tạo TB (ms) | Tìm kiếm TB (ms) | Bộ mô phỏng TB (ms) |",
+             "Lần họp chưa xong phân đoạn đầu | Vượt ngân sách: lần (> 1 ms) / TB / max (ms) | Khởi tạo TB (ms) | Tìm kiếm TB (ms) | Bộ mô phỏng TB (ms) |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     share = {}
     for k in keys:
         es = ep[k]
-        its = [e.get("search_iterations", e["iterations"]) for e in es]
         normal = [e for e in es if e["stop_reason"] != "no_destroy"]
+        # Thống kê số vòng và phân đoạn trên các lần họp không dừng sớm (lần họp dừng sớm vì hết yêu cầu gỡ được báo riêng).
+        its = [e.get("search_iterations", e["iterations"]) for e in normal] or [0]
         reach = sum(e.get("search_iterations", e["iterations"]) >= threshold for e in normal) / max(1, len(normal))
         share[k] = reach
         early = 1 - len(normal) / max(1, len(es))
-        segs = [e.get("alns_segments", 0) for e in es]
+        segs = [e.get("alns_segments", 0) for e in normal] or [0]
         no_seg = sum(s == 0 for s in segs) / max(1, len(segs))
         over = [e["seconds"] - k[1] for e in es if e["seconds"] > k[1]]
+        over1 = sum(x > 1e-3 for x in over)
         init = [e.get("init_seconds", 0.0) for e in es]
         search = [e["seconds"] - e.get("init_seconds", 0.0) for e in es]
         sim = [e.get("sim_seconds", 0.0) for e in es]
@@ -70,7 +73,7 @@ def main(res_dir, out, threshold=1000):
                      f"| {k[0]} | {k[1]} | {len(es)} | {statistics.mean(its):.0f} | {pct(its, .1):.0f} | {pct(its, .5):.0f} | {pct(its, .9):.0f} | "
                      f"{100 * reach:.1f}% | {100 * early:.1f}% | —")
         lines[-1] += (f" | {100 * no_seg:.1f}%" if alns else " | —") + \
-            f" | {len(over)} / {1000 * statistics.mean(over) if over else 0:.1f} / {1000 * max(over) if over else 0:.1f} | " \
+            f" | {len(over)} ({over1}) / {1000 * statistics.mean(over) if over else 0:.2f} / {1000 * max(over) if over else 0:.2f} | " \
             f"{1000 * statistics.mean(init):.1f} | {1000 * statistics.mean(search):.1f} | {1000 * statistics.mean(sim):.1f} |"
     full = sorted([(k[1], share[k]) for k in keys if k[0] == "Full CP-HLNS"])
     standard = next((t for t, s in full if s >= 0.90), None)
