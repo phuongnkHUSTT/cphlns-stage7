@@ -22,10 +22,10 @@
 //! - cuối mỗi phân đoạn: tìm kiếm cục bộ chọn lọc của Li (gỡ đơn mới làm giảm lợi nhuận, chèn đơn mới có lãi) cộng `local_improve`.
 //! Điểm `v_i − ΔC_i` của cam kết (RIPP1, toán tử lợi nhuận thấp nhất) chỉ là điểm xếp hạng, không phải doanh thu mới.
 
-use super::{localsearch, par, EpochStats, StopReason, LOCAL_SEARCH_PASSES};
+use super::{jcar, localsearch, par, BranchStats, EconGroup, EpochStats, StopReason, LOCAL_SEARCH_PASSES};
 use crate::common::dissim::Relatedness;
 use crate::common::{Admission, Rng, VRPState};
-use crate::config::AlgoParams;
+use crate::config::{AlgoParams, AlnsBranchMode};
 use crate::epoch::RequestClass;
 use crate::insertion::{apply, feasible_positions};
 use std::cmp::Ordering;
@@ -280,6 +280,255 @@ fn selective_local_search(state: &mut VRPState, eps: f64) {
     localsearch::local_improve(state, LOCAL_SEARCH_PASSES);
 }
 
+// -----------------------------------------------------------------------------
+// rc8: nhánh bổ sung "stagnation-triggered targeted reconstruction" (đặc tả RC8 v1.2.1, Mục 3–7)
+// -----------------------------------------------------------------------------
+
+#[cfg(test)]
+thread_local! {
+    /// Hook kiểm thử T29: ép greedy completion trả `Failed` (chỉ có trong bản build test).
+    pub(crate) static FORCE_COMPLETION_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Hook kiểm thử T30: coi hạn chót đã hết ngay khi vào greedy completion.
+    pub(crate) static FORCE_COMPLETION_TIMEOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Greedy completion (Mục 7.1): đúng một lần `repair(W, greedy, RIPP-2, ITSR-2)` trên lời giải đã đủ cam kết. RRP không dùng.
+fn greedy_completion(work: &mut VRPState, eps: f64) -> Outcome {
+    #[cfg(test)]
+    {
+        if FORCE_COMPLETION_TIMEOUT.with(|c| c.get()) {
+            return Outcome::TimedOut;
+        }
+    }
+    let out = repair(work, false, Policies { rrp1: true, ripp1: false, itsr1: false }, eps);
+    #[cfg(test)]
+    {
+        if out == Outcome::Done && FORCE_COMPLETION_FAIL.with(|c| c.get()) {
+            return Outcome::Failed;
+        }
+    }
+    out
+}
+
+/// Kết quả một lần gọi nhánh: có ứng viên hoàn chỉnh (đã local search, đã qua kiểm tra chính sách) hay không, và đơn mục tiêu.
+struct BranchRun {
+    candidate: bool,
+    target: Option<usize>,
+}
+
+/// Một lần gọi nhánh trên `current`, ứng viên (nếu có) nằm trong `work`. Ghi đúng một kết cục vào `bs`. Không đổi `current`.
+fn run_branch(current: &VRPState, work: &mut VRPState, rel: &Relatedness, params: &AlgoParams, mode: AlnsBranchMode, rng: &mut Rng, bs: &mut BranchStats) -> BranchRun {
+    let variant = mode.jcar_variant().expect("run_branch chỉ gọi khi mode ≠ Off");
+    let eps = params.eps_profit;
+    let t_start = Instant::now();
+    bs.attempts += 1;
+    let mut run = BranchRun { candidate: false, target: None };
+    let finish = |bs: &mut BranchStats| bs.seconds += t_start.elapsed().as_secs_f64();
+
+    // Chọn mục tiêu và tập gỡ (Mục 4), kiểm hạn chót giữa các lần đánh giá mục tiêu.
+    let t0 = Instant::now();
+    let selected = select_target_checked(current);
+    let Ok(selected) = selected else {
+        bs.seconds_target += t0.elapsed().as_secs_f64();
+        bs.timeout_target += 1;
+        finish(bs);
+        return run;
+    };
+    let Some((target, g)) = selected else {
+        bs.seconds_target += t0.elapsed().as_secs_f64();
+        bs.target_failed += 1;
+        finish(bs);
+        return run;
+    };
+    run.target = Some(target);
+    match g {
+        None => bs.target_blocked += 1,
+        Some(g) => {
+            bs.target_g_sum += g;
+            bs.target_g_n += 1;
+        }
+    }
+    let (to_remove, pool, q) = jcar::removal_set(current, rel, target, params.gamma);
+    bs.pool_sum += pool;
+    bs.q_sum += q;
+    bs.seconds_target += t0.elapsed().as_secs_f64();
+    if crate::deadline::expired("branch_target") {
+        bs.timeout_target += 1;
+        finish(bs);
+        return run;
+    }
+    let Some(to_remove) = to_remove else {
+        bs.target_failed += 1;
+        finish(bs);
+        return run;
+    };
+
+    // Phá huỷ hỗn hợp (detach một lần).
+    let t0 = Instant::now();
+    work.reuse_from(current);
+    let detached = work.detach(&to_remove.iter().copied().collect());
+    bs.seconds_destroy += t0.elapsed().as_secs_f64();
+    if !detached {
+        bs.destroy_failed += 1;
+        finish(bs);
+        return run;
+    }
+    let (all, c, n) = super::removed_counts(current, work);
+    bs.removed += all;
+    bs.removed_commit += c;
+    bs.removed_new += n;
+    if crate::deadline::expired("branch_destroy") {
+        bs.timeout_destroy += 1;
+        finish(bs);
+        return run;
+    }
+
+    // Lõi M5 / M2 / M4 (dừng khi hết cam kết chưa xếp).
+    let t0 = Instant::now();
+    let mut trace = jcar::JcarTrace { target: Some(target), target_g: g, ..Default::default() };
+    let core = jcar::repair_core(work, target, rel, params, variant, rng, &mut trace);
+    bs.seconds_core += t0.elapsed().as_secs_f64();
+    bs.forward_checks += trace.forward_checks;
+    bs.forward_rejects += trace.forward_rejects;
+    bs.critical_insertions += trace.critical_insertions;
+    bs.rollbacks += trace.rollbacks;
+    bs.veto_count += trace.veto_count;
+    bs.checkpoints_saved += trace.checkpoints_saved;
+    bs.depth_sum += trace.depth_sum;
+    bs.depth_max = bs.depth_max.max(trace.depth_max);
+    bs.target_inserted_core += usize::from(trace.target_inserted);
+    if let Some(m) = trace.target_margin {
+        bs.target_margin_sum += m;
+        bs.target_margin_n += 1;
+    }
+    match core {
+        jcar::CoreOutcome::Done => {}
+        jcar::CoreOutcome::Failed => {
+            bs.repair_failed += 1;
+            finish(bs);
+            return run;
+        }
+        jcar::CoreOutcome::TimedOut => {
+            bs.timeout_repair += 1;
+            finish(bs);
+            return run;
+        }
+    }
+    if !work.unassigned_committed().is_empty() {
+        debug_assert!(false, "lõi trả Done nhưng còn cam kết chưa xếp");
+        bs.invariant_failed += 1;
+        finish(bs);
+        return run;
+    }
+    if crate::deadline::expired("branch_before_completion") {
+        bs.timeout_before_completion += 1;
+        finish(bs);
+        return run;
+    }
+
+    // Greedy completion (Mục 7.1): Done / TimedOut / Failed.
+    let t0 = Instant::now();
+    let served_before = work.unserved.len();
+    let completion = greedy_completion(work, eps);
+    bs.seconds_completion += t0.elapsed().as_secs_f64();
+    match completion {
+        Outcome::Done => {
+            bs.completion_done += 1;
+            bs.completion_inserted += served_before.saturating_sub(work.unserved.len());
+        }
+        Outcome::TimedOut => {
+            bs.completion_timeout += 1;
+            finish(bs);
+            return run;
+        }
+        Outcome::Failed => {
+            bs.completion_failed += 1;
+            bs.invariant_failed += 1;
+            finish(bs);
+            return run;
+        }
+    }
+    if !work.unassigned_committed().is_empty() {
+        bs.invariant_failed += 1;
+        finish(bs);
+        return run;
+    }
+    bs.target_kept_after_completion += usize::from(work.is_served(target));
+    bs.completed += 1;
+    finish(bs);
+
+    // Khối chung: hết hạn chót trước local search thì bỏ ứng viên; không thì local search một lần và kiểm chính sách.
+    if crate::deadline::expired("candidate") {
+        bs.timeout_before_ls += 1;
+        return run;
+    }
+    let t0 = Instant::now();
+    localsearch::local_improve(work, LOCAL_SEARCH_PASSES);
+    bs.seconds_ls += t0.elapsed().as_secs_f64();
+    if !work.validate_commitment_policy() {
+        debug_assert!(false, "nhánh: ứng viên vi phạm chính sách cam kết");
+        bs.policy_violations += 1;
+        return run;
+    }
+    run.candidate = true;
+    run
+}
+
+/// `jcar::select_target` có kiểm hạn chót giữa các lần đánh giá một đơn mới (chỉ dùng trong nhánh ALNS; CP-HLNS giữ hàm gốc).
+fn select_target_checked(state: &VRPState) -> Result<Option<(usize, Option<f64>)>, ()> {
+    if crate::deadline::expired("branch_target") {
+        return Err(());
+    }
+    let out = jcar::select_target(state);
+    if crate::deadline::expired("branch_target") {
+        return Err(());
+    }
+    Ok(out)
+}
+
+/// Ghi thống kê kinh tế, đơn hàng và tái phân công của một ứng viên nhánh vào ba nhóm (Mục 10.3).
+fn record_branch_candidate(bs: &mut BranchStats, current: &VRPState, cand: &VRPState, target: Option<usize>, accepted: bool, new_best: bool) {
+    let kept = target.is_some_and(|t| cand.is_served(t));
+    let drev = cand.admitted_new_value() - current.admitted_new_value();
+    let dcost = cand.total_cost() - current.total_cost();
+    let dprofit = drev - dcost;
+    let is_new = |st: &VRPState, i: usize| st.class[i] == RequestClass::New && st.is_served(i);
+    let n = cand.requests.len();
+    let served_new = |st: &VRPState| (0..n).filter(|&i| is_new(st, i)).count() as i64;
+    let other_added = (0..n).filter(|&i| Some(i) != target && is_new(cand, i) && !is_new(current, i)).count();
+    let lost = (0..n).filter(|&i| is_new(current, i) && !is_new(cand, i)).count();
+    let one = EconGroup {
+        n: 1,
+        drev,
+        dcost,
+        dprofit,
+        dprofit_sq: dprofit * dprofit,
+        new_net: served_new(cand) - served_new(current),
+        other_new_added: other_added,
+        new_lost: lost,
+    };
+    let k = usize::from(!kept);
+    let (veh, t2d, d2t) = super::reassignments(&current.assignment(), cand);
+    bs.candidates += 1;
+    bs.econ[0][k].add(&one);
+    bs.target_kept_candidate += usize::from(kept);
+    bs.reassign_vehicle_cand += veh;
+    bs.reassign_mode_cand += t2d + d2t;
+    if accepted {
+        bs.accepted += 1;
+        bs.econ[1][k].add(&one);
+        bs.target_accepted += usize::from(kept);
+        bs.reassign_vehicle_acc += veh;
+        bs.reassign_mode_acc += t2d + d2t;
+    }
+    if new_best {
+        debug_assert!(accepted, "ứng viên tạo best mới phải được SA nhận");
+        bs.new_best += 1;
+        bs.econ[2][k].add(&one);
+        bs.target_new_best += usize::from(kept);
+    }
+}
+
 /// Giải một epoch bằng ALNS-DAOB-inspired từ `S^cont`; cùng giao diện và cùng ngân sách với `solve_epoch`.
 pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VRPState, EpochStats) {
     let started = Instant::now();
@@ -312,6 +561,8 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
     visited.insert(key(current_profit));
     let mut p2 = 0.0;
     let mut no_improve = 0usize;
+    // rc8: bộ đếm bế tắc của nhánh `b`, độc lập với `no_improve` (= `m` của meta-destroy).
+    let mut b_stall = 0usize;
     let seg_len = a.segment.max(1);
     let mut stop_reason: Option<StopReason> = None;
 
@@ -331,6 +582,7 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                     stats.improvements += 1;
                     stats.last_improvement_iter = stats.iterations;
                     no_improve = 0;
+                    b_stall = 0;
                 }
             } else {
                 stats.policy_violations += 1;
@@ -346,6 +598,23 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         }
         stats.iterations += 1;
 
+        // rc8: nhánh bổ sung chạy khi và chỉ khi mode ≠ Off, `b ≥ H` và áp dụng được; kiểm tra trước khi rút ngẫu nhiên chính sách DAOB.
+        // Mode Off: không gọi gì thêm, không rút số ngẫu nhiên (hồi quy rc7.1).
+        let branch = a.branch != AlnsBranchMode::Off && b_stall >= a.h && {
+            let ok = jcar::applicable(&current);
+            stats.branch.ineligible += usize::from(!ok);
+            ok
+        };
+        let mut has_candidate = false;
+        let mut ops: Vec<usize> = Vec::new();
+        let mut rop = None;
+        let mut branch_target = None;
+        if branch {
+            stats.search_iterations += 1;
+            let r = run_branch(&current, &mut work, &rel, params, a.branch, &mut rng, &mut stats.branch);
+            has_candidate = r.candidate;
+            branch_target = r.target;
+        } else {
         // Chính sách DAOB của vòng này.
         let pol = Policies { rrp1: rng.uniform() >= p2, ripp1: rng.uniform() >= p2, itsr1: rng.uniform() >= p2 };
         stats.alns_code1[0] += usize::from(pol.rrp1);
@@ -368,9 +637,6 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         }
         stats.search_iterations += 1;
         stats.alns_rrp1_effective += usize::from(rrp1);
-        let mut has_candidate = false;
-        let mut ops: Vec<usize> = Vec::new();
-        let mut rop = None;
         {
             let target = ((a.rho * pool.len() as f64).ceil() as usize).max(1);
             let meta = a.meta_enabled && no_improve >= a.meta_delta;
@@ -430,6 +696,7 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                 }
             }
         }
+        }
 
         let mut new_best = false;
         if has_candidate {
@@ -441,6 +708,7 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                 stats.distinct_candidates += 1;
             }
             let accept = delta >= 0.0 || (params.simulated_annealing && rng.uniform() < f64::exp(delta / theta));
+            // rc8 (v1.2.1): cờ `new_best` tính trước khi cập nhật `S^best`.
             if cand_profit > best_profit + eps {
                 best.reuse_from(&work);
                 best_profit = cand_profit;
@@ -469,6 +737,9 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                 sr[r] += score;
             }
             stats.new_best_candidates += usize::from(new_best);
+            if branch {
+                record_branch_candidate(&mut stats.branch, &current, &work, branch_target, accept, new_best);
+            }
             if accept {
                 stats.accepted_candidates += 1;
                 std::mem::swap(&mut current, &mut work);
@@ -476,6 +747,8 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
             }
         }
         no_improve = if new_best { 0 } else { no_improve + 1 };
+        // rc8: nhánh (thành công hay không) đặt lại `b`; vòng thường: best mới thì `b = 0`, không thì `b + 1`.
+        b_stall = if branch || new_best { 0 } else { b_stall + 1 };
         theta = crate::config::cooling_temperature(
             theta0,
             crate::config::budget_progress(stats.iterations, params.max_iterations, started.elapsed().as_secs_f64(), params.epoch_time_limit),
@@ -726,5 +999,265 @@ mod tests {
         assert_eq!(sa.iterations, 0);
         assert_eq!(sa.stop_reason, StopReason::Time);
         assert!(a.is_complete() && a.validate_global());
+    }
+
+    // -------------------------------------------------------------------------
+    // rc8: nhánh bổ sung (đặc tả RC8 v1.2.1, Mục 11.2)
+    // -------------------------------------------------------------------------
+
+    const MODES: [AlnsBranchMode; 3] = [AlnsBranchMode::EqualPriority, AlnsBranchMode::Unprotected, AlnsBranchMode::ProtectedJcar];
+
+    fn bparams(n: usize, mode: AlnsBranchMode, h: usize) -> AlgoParams {
+        let base = params(n);
+        AlgoParams { alns: crate::config::AlnsParams { branch: mode, h, ..base.alns }, ..base }
+    }
+
+    /// T20 + T31: bất biến kế toán của bộ đếm nhánh và ba nhóm kinh tế lồng nhau.
+    fn check_branch_counters(s: &EpochStats) {
+        let b = &s.branch;
+        assert_eq!(b.attempts, b.outcomes(), "mỗi lần gọi đúng một kết cục: {:?}", b);
+        assert_eq!(b.candidates, b.completed - b.timeout_before_ls - b.policy_violations);
+        assert!(b.new_best <= b.accepted && b.accepted <= b.candidates);
+        assert!(b.target_new_best <= b.target_accepted && b.target_accepted <= b.target_kept_candidate && b.target_kept_candidate <= b.candidates);
+        assert_eq!(b.removed, b.removed_commit + b.removed_new);
+        assert_eq!(b.completion_failed, 0);
+        assert_eq!(b.policy_violations, 0);
+        for (g, total) in [(0, b.candidates), (1, b.accepted), (2, b.new_best)] {
+            assert_eq!(b.econ[g][0].n + b.econ[g][1].n, total, "nhóm {}", g);
+            for k in 0..2 {
+                let e = &b.econ[g][k];
+                assert!((e.dprofit - (e.drev - e.dcost)).abs() < 1e-6, "Δprofit = Δrevenue − Δcost");
+            }
+        }
+        assert_eq!(b.econ[0][0].n, b.target_kept_candidate);
+        assert!(s.search_iterations >= b.attempts);
+        // Vòng thường không bị tính lần gọi repair ALNS từ greedy completion (T26).
+        assert_eq!(s.alns_repair_calls.iter().sum::<usize>(), s.repair_attempts);
+    }
+
+    /// T01: mode Off không gọi nhánh; `H` không ảnh hưởng gì khi Off.
+    #[test]
+    fn off_mode_never_calls_the_branch_and_ignores_h() {
+        let st = state();
+        let (a, sa) = solve_epoch_alns(&st, &params(60), 3);
+        let (b, sb) = solve_epoch_alns(&st, &bparams(60, AlnsBranchMode::Off, 1), 3);
+        assert_eq!(a.profit().net(), b.profit().net());
+        assert_eq!(sa.iterations, sb.iterations);
+        assert_eq!(sa.alns_destroy_calls, sb.alns_destroy_calls);
+        assert_eq!((sb.branch.attempts, sb.branch.ineligible), (0, 0));
+    }
+
+    /// T02: chỉ kích hoạt khi `b ≥ H` và áp dụng được; `H` lớn hơn số vòng thì không bao giờ gọi; không có đơn mới thì không gọi
+    /// (đếm `ineligible`) và vẫn chạy ALNS thường.
+    #[test]
+    fn branch_triggers_only_when_stalled_and_applicable() {
+        let st = state();
+        for mode in MODES {
+            let (_, s) = solve_epoch_alns(&st, &bparams(40, mode, 1000), 1);
+            assert_eq!(s.branch.attempts, 0);
+            let (_, s) = solve_epoch_alns(&st, &bparams(40, mode, 2), 1);
+            assert!(s.branch.attempts > 0, "{:?}", mode);
+            assert!(s.branch.attempts <= 40 / 3 + 1, "tối đa xấp xỉ 1/(H+1)");
+            check_branch_counters(&s);
+        }
+        let mut no_new = state();
+        no_new.unserved.clear();
+        for i in 4..8 {
+            no_new.class[i] = RequestClass::Rejected;
+        }
+        let (_, s) = solve_epoch_alns(&no_new, &bparams(40, AlnsBranchMode::ProtectedJcar, 1), 1);
+        assert_eq!(s.branch.attempts, 0);
+        assert!(s.branch.ineligible > 0);
+        assert_eq!(s.iterations, s.search_iterations);
+    }
+
+    /// T05: cùng S thì ba lõi có cùng `j*`, cùng `|Q(S)|`, `q`, cùng tập gỡ và cùng lời giải sau detach.
+    #[test]
+    fn three_cores_share_target_and_removal_set() {
+        let st = state();
+        let rel = Relatedness::build(&st);
+        let (target, _) = jcar::select_target(&st).unwrap();
+        let (d, pool, q) = jcar::removal_set(&st, &rel, target, 0.25);
+        let d = d.unwrap();
+        let mut seen = Vec::new();
+        for mode in MODES {
+            let mut bs = BranchStats::default();
+            let mut w = st.clone();
+            let r = run_branch(&st, &mut w, &rel, &AlgoParams { gamma: 0.25, ..params(1) }, mode, &mut Rng::new(4), &mut bs);
+            assert_eq!(r.target, Some(target));
+            assert_eq!((bs.pool_sum, bs.q_sum, bs.removed), (pool, q, d.len()));
+            seen.push((bs.removed_commit, bs.removed_new));
+            let mut a = st.clone();
+            assert!(a.detach(&d.iter().copied().collect()));
+            let mut b = st.clone();
+            b.reuse_from(&st);
+            assert!(b.detach(&d.iter().copied().collect()));
+            assert_eq!(a.assignment(), b.assignment());
+            assert_eq!(a.unserved, b.unserved);
+        }
+        assert!(seen.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    /// T11: nhánh thất bại (không có đơn mục tiêu) không đổi `current`, ghi đúng một kết cục.
+    #[test]
+    fn failed_branch_leaves_current_untouched() {
+        let mut st = state();
+        st.unserved.clear();
+        let rel = Relatedness::build(&st);
+        let before = st.clone();
+        let mut w = st.clone();
+        let mut bs = BranchStats::default();
+        let r = run_branch(&st, &mut w, &rel, &params(1), AlnsBranchMode::ProtectedJcar, &mut Rng::new(1), &mut bs);
+        assert!(!r.candidate);
+        assert_eq!((bs.attempts, bs.target_failed, bs.outcomes()), (1, 1, 1));
+        assert_eq!(st.assignment(), before.assignment());
+    }
+
+    /// T12 + T28: `b` và `m` độc lập: nhánh chạy nhiều lần mà meta-destroy vẫn kích hoạt ở vòng thường.
+    #[test]
+    fn branch_counter_is_independent_of_meta_counter() {
+        for mode in MODES {
+            let p = AlgoParams { alns: crate::config::AlnsParams { meta_delta: 3, ..bparams(120, mode, 1).alns }, ..bparams(120, mode, 1) };
+            let (_, s) = solve_epoch_alns(&state(), &p, 2);
+            assert!(s.branch.attempts > 5, "{:?}", mode);
+            assert!(s.alns_meta_destroy > 0, "meta-destroy phải còn kích hoạt khi có nhánh ({:?})", mode);
+            check_branch_counters(&s);
+        }
+    }
+
+    /// T16: hết hạn chót trước khi chọn mục tiêu thì kết cục `TimedOut(TargetSelection)`.
+    #[test]
+    fn branch_respects_the_deadline() {
+        let st = state();
+        let rel = Relatedness::build(&st);
+        let _g = crate::deadline::start(std::time::Instant::now(), 0.0);
+        for mode in MODES {
+            let mut w = st.clone();
+            let mut bs = BranchStats::default();
+            let r = run_branch(&st, &mut w, &rel, &params(1), mode, &mut Rng::new(1), &mut bs);
+            assert!(!r.candidate);
+            assert_eq!((bs.timeout_target, bs.outcomes()), (1, 1));
+        }
+    }
+
+    /// T17: tất định theo seed ở mọi mode.
+    #[test]
+    fn every_mode_is_deterministic() {
+        for mode in MODES {
+            let (a, sa) = solve_epoch_alns(&state(), &bparams(80, mode, 2), 7);
+            let (b, sb) = solve_epoch_alns(&state(), &bparams(80, mode, 2), 7);
+            assert_eq!(a.profit().net(), b.profit().net());
+            assert_eq!(a.assignment(), b.assignment());
+            assert_eq!((sa.branch.attempts, sa.branch.accepted, sa.branch.rollbacks), (sb.branch.attempts, sb.branch.accepted, sb.branch.rollbacks));
+            assert!(a.is_complete() && a.validate_global() && a.has_unique_assignments());
+        }
+    }
+
+    /// T18: ba chính sách cam kết × ba lõi: không vi phạm, Vehicle-fixed giữ nguyên xe.
+    #[test]
+    fn every_policy_and_core_keeps_commitment_rights() {
+        for policy in [CommitmentPolicy::Flexible, CommitmentPolicy::ModeFixed, CommitmentPolicy::VehicleFixed] {
+            for mode in MODES {
+                let mut st = state();
+                st.policy = policy;
+                let home = st.home.clone();
+                let (a, s) = solve_epoch_alns(&st, &bparams(80, mode, 2), 3);
+                assert_eq!(s.policy_violations, 0);
+                check_branch_counters(&s);
+                assert!(a.validate_commitment_policy());
+                if policy == CommitmentPolicy::VehicleFixed {
+                    let now = a.assignment();
+                    assert!((0..4).all(|i| now[i] == home[i]));
+                }
+            }
+        }
+    }
+
+    /// T24: M2 và M5 không có forward check, ưu tiên tới hạn, checkpoint hay quay lui.
+    #[test]
+    fn unprotected_cores_have_no_protection_activity() {
+        for mode in [AlnsBranchMode::EqualPriority, AlnsBranchMode::Unprotected] {
+            let (_, s) = solve_epoch_alns(&state(), &bparams(120, mode, 1), 5);
+            let b = &s.branch;
+            assert!(b.attempts > 0);
+            assert_eq!((b.forward_checks, b.forward_rejects, b.critical_insertions, b.rollbacks, b.checkpoints_saved, b.veto_count), (0, 0, 0, 0, 0, 0));
+        }
+        let (_, s) = solve_epoch_alns(&state(), &bparams(120, AlnsBranchMode::ProtectedJcar, 1), 5);
+        assert!(s.branch.forward_checks > 0, "M4 phải có forward check");
+    }
+
+    /// T26 + T27: greedy completion không chèn đơn lỗ, không gọi PAR (bộ đếm cặp không tăng), không tính vào repair ALNS.
+    #[test]
+    fn completion_is_greedy_without_par() {
+        let st = state();
+        let rel = Relatedness::build(&st);
+        for mode in MODES {
+            let _ = par::take_counters();
+            let mut w = st.clone();
+            let mut bs = BranchStats::default();
+            let r = run_branch(&st, &mut w, &rel, &params(1), mode, &mut Rng::new(2), &mut bs);
+            let c = par::take_counters();
+            assert_eq!((c.pair_evals, c.pair_insertions), (0, 0), "{:?}", mode);
+            assert!(r.candidate, "{:?}: {:?}", mode, bs);
+            assert_eq!(bs.completion_done, 1);
+            assert!(!w.is_served(6) && !w.is_served(7), "completion không chèn đơn lỗ");
+            assert!(w.is_complete() && w.validate_global());
+        }
+    }
+
+    /// T29: completion trả Failed (hook, sau khi W đã qua kiểm tra đủ cam kết): lỗi bất biến, ứng viên bị bỏ.
+    #[test]
+    fn completion_failure_is_an_invariant_failure() {
+        let st = state();
+        let rel = Relatedness::build(&st);
+        FORCE_COMPLETION_FAIL.with(|c| c.set(true));
+        let mut w = st.clone();
+        let mut bs = BranchStats::default();
+        let r = run_branch(&st, &mut w, &rel, &params(1), AlnsBranchMode::ProtectedJcar, &mut Rng::new(2), &mut bs);
+        FORCE_COMPLETION_FAIL.with(|c| c.set(false));
+        assert!(!r.candidate);
+        assert_eq!((bs.completion_failed, bs.invariant_failed, bs.repair_failed, bs.completed, bs.outcomes()), (1, 1, 0, 0, 1));
+    }
+
+    /// T30: completion hết giờ: bỏ ứng viên, không dùng lời giải dở dang, không tính là lỗi bất biến hay repair failure.
+    #[test]
+    fn completion_timeout_discards_the_candidate() {
+        let st = state();
+        let rel = Relatedness::build(&st);
+        FORCE_COMPLETION_TIMEOUT.with(|c| c.set(true));
+        let mut w = st.clone();
+        let mut bs = BranchStats::default();
+        let r = run_branch(&st, &mut w, &rel, &params(1), AlnsBranchMode::EqualPriority, &mut Rng::new(2), &mut bs);
+        FORCE_COMPLETION_TIMEOUT.with(|c| c.set(false));
+        assert!(!r.candidate);
+        assert_eq!((bs.completion_timeout, bs.completion_failed, bs.invariant_failed, bs.repair_failed, bs.outcomes()), (1, 0, 0, 0, 1));
+    }
+
+    /// T25: trên snapshot mà mọi cam kết còn ≥ 2 vị trí, veto rỗng, cùng trạng thái RNG và đơn mới vượt qua forward check, M2 và M4
+    /// đi cùng chuỗi lựa chọn (cùng cam kết R3, cùng đơn mới): cùng lời giải và cùng trạng thái RNG sau lõi; M4 có forward check
+    /// nhưng không bị từ chối, không quay lui.
+    #[test]
+    fn m2_and_m4_coincide_before_protection_is_needed() {
+        let st = state();
+        let mut w = st.clone();
+        assert!(w.detach(&HashSet::from([0, 2])));
+        let counts: Vec<usize> = w.unassigned_committed().iter().map(|&i| feasible_positions(&w, i).len()).collect();
+        assert!(counts.iter().all(|&n| n >= 2), "điều kiện T25: mọi cam kết còn ≥ 2 vị trí");
+        let rel = Relatedness::build(&st);
+        let p = params(1);
+        let mut out = Vec::new();
+        for mode in [AlnsBranchMode::Unprotected, AlnsBranchMode::ProtectedJcar] {
+            let mut work = w.clone();
+            let mut rng = Rng::new(11);
+            let mut trace = jcar::JcarTrace::default();
+            let r = jcar::repair_core(&mut work, 4, &rel, &p, mode.jcar_variant().unwrap(), &mut rng, &mut trace);
+            assert_eq!(r, jcar::CoreOutcome::Done);
+            out.push((work.assignment(), work.unserved.clone(), rng.uniform(), trace));
+        }
+        assert_eq!(out[0].0, out[1].0, "cùng lời giải");
+        assert_eq!(out[0].1, out[1].1);
+        assert_eq!(out[0].2, out[1].2, "cùng trạng thái RNG");
+        assert!(out[1].3.forward_checks > 0 && out[1].3.forward_rejects == 0 && out[1].3.rollbacks == 0);
+        assert!(out[0].1.len() < w.unserved.len(), "có chèn đơn mới trong lõi");
     }
 }

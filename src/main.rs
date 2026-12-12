@@ -58,6 +58,7 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         rc6: jcar_mode=1|2|3|4 (M1 mandatory-first, M2 không forward check, M3 không quay lui, M4 JCAR gốc; mặc định 4),
         policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
         rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta= ameta=0|1.
+        rc8: method=alns alns_branch=0|5|2|4 (Off | ALNS-M5 | ALNS-M2 | ALNS-JCAR) alns_h=H (mặc định 27).
 
   --convert <tệp.json> [out=tệp_ra.json]
         In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
@@ -228,9 +229,21 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
             eta: args.f64("aeta", base.alns.eta).clamp(0.0, 1.0),
             meta_delta: args.usize("adelta", base.alns.meta_delta),
             meta_enabled: args.usize("ameta", 1) != 0,
+            branch: config::AlnsBranchMode::from_code(args.usize("alns_branch", 0)).ok_or("alns_branch phải là 0 (Off), 5 (M5), 2 (M2) hoặc 4 (M4)")?,
+            h: {
+                let h = args.usize("alns_h", base.alns.h);
+                if h == 0 {
+                    return Err("alns_h phải ≥ 1".into());
+                }
+                h
+            },
         },
         ..base
     };
+    // rc8: nhánh bổ sung chỉ có nghĩa với `method=alns`; không lặng lẽ bỏ qua cấu hình sai.
+    if params.alns.branch != config::AlnsBranchMode::Off && method != cphlns::Method::AlnsDaob {
+        return Err("alns_branch ≠ 0 chỉ dùng với method=alns".into());
+    }
     let seed = args.usize("seed", 42) as u32;
     let out = args.str("out");
     let started = std::time::Instant::now();
@@ -280,6 +293,9 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "alns_infeasible": stats.search.alns_infeasible, "alns_meta_destroy": stats.search.alns_meta_destroy,
         "alns_destroy_calls": stats.search.alns_destroy_calls, "alns_repair_calls": stats.search.alns_repair_calls,
         "alns_meta": params.alns.meta_enabled,
+        "alns_branch": params.alns.branch.code(), "alns_branch_label": params.alns.branch.label(), "alns_h": params.alns.h,
+        "jcar_pool": stats.search.jcar_pool, "jcar_destroyed": stats.search.jcar_destroyed, "jcar_removed": stats.search.jcar_removed,
+        "jcar_removed_commit": stats.search.jcar_removed_commit, "jcar_removed_new": stats.search.jcar_removed_new,
         "search_iterations": stats.search.search_iterations, "destroy_attempts": stats.search.destroy_attempts,
         "destroy_failures": stats.search.destroy_failures, "destroy_timeout": stats.search.destroy_timeout,
         "repair_attempts": stats.search.repair_attempts, "repair_infeasible": stats.search.repair_infeasible,
@@ -313,6 +329,7 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "epoch_sec_p95": pct(0.95), "epoch_sec_max": sorted.last().copied().unwrap_or(0.0),
         "overrun_mean": if over.is_empty() { 0.0 } else { over.iter().sum::<f64>() / over.len() as f64 },
         "overrun_max": over.iter().copied().fold(0.0, f64::max), "overrun_epochs": over.iter().filter(|&&x| x > 0.0).count(),
+        "overrun_epochs_1ms": over.iter().filter(|&&x| x > 1e-3).count(),
         "wall_time": wall,
     });
     // rc7: thống kê cơ chế JCAR, `tk` = ứng viên giữ đơn mục tiêu, `nt` = không giữ.
@@ -327,6 +344,45 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         obj.insert(format!("jcar_{}_drev_best", tag), m.drev_best.into());
         obj.insert(format!("jcar_{}_dcost_best", tag), m.dcost_best.into());
         obj.insert(format!("jcar_{}_other_new_acc", tag), m.other_new_accepted.into());
+    }
+    // rc8: thống kê nhánh bổ sung của ALNS (tiền tố `br_`), đặc tả RC8 v1.2.1 Mục 10.
+    {
+        let b = &stats.search.branch;
+        let obj = summary.as_object_mut().expect("summary là object");
+        macro_rules! put {
+            ($($f:ident),*) => { $( obj.insert(concat!("br_", stringify!($f)).to_string(), serde_json::json!(b.$f)); )* };
+        }
+        put!(attempts, ineligible, completed, target_failed, destroy_failed, repair_failed, timeout_target, timeout_destroy, timeout_repair,
+            timeout_before_completion, completion_timeout, timeout_before_ls, invariant_failed, completion_done, completion_failed,
+            completion_inserted, candidates, accepted, new_best, policy_violations, pool_sum, q_sum, removed, removed_commit, removed_new,
+            forward_checks, forward_rejects, critical_insertions, rollbacks, veto_count, checkpoints_saved, depth_sum, depth_max,
+            target_blocked, target_g_sum, target_g_n, target_inserted_core, target_margin_sum, target_margin_n,
+            target_kept_after_completion, target_kept_candidate, target_accepted, target_new_best, reassign_vehicle_cand,
+            reassign_mode_cand, reassign_vehicle_acc, reassign_mode_acc, seconds, seconds_target, seconds_destroy, seconds_core,
+            seconds_completion, seconds_ls);
+        obj.insert("br_outcomes".into(), b.outcomes().into());
+        let search_secs: f64 = stats.epoch_log.iter().map(|e| (e.seconds - e.init_seconds).max(0.0)).sum();
+        obj.insert("br_rate".into(), serde_json::json!(if stats.search.search_iterations > 0 { b.attempts as f64 / stats.search.search_iterations as f64 } else { 0.0 }));
+        obj.insert("br_time_share".into(), serde_json::json!(if search_secs > 0.0 { (b.seconds + b.seconds_ls) / search_secs } else { 0.0 }));
+        obj.insert("search_seconds".into(), serde_json::json!(search_secs));
+        obj.insert("regular_search_iterations".into(), (stats.search.search_iterations - b.attempts).into());
+        obj.insert("regular_candidates".into(), (stats.search.candidates - b.candidates).into());
+        obj.insert("regular_accepted".into(), (stats.search.accepted_candidates - b.accepted).into());
+        obj.insert("regular_new_best".into(), (stats.search.new_best_candidates - b.new_best).into());
+        for (g, gname) in cphlns::ECON_GROUPS.iter().enumerate() {
+            for (k, kname) in cphlns::ECON_KEPT.iter().enumerate() {
+                let e = &b.econ[g][k];
+                let pre = format!("br_{}_{}", gname, kname);
+                obj.insert(format!("{}_n", pre), e.n.into());
+                obj.insert(format!("{}_drev", pre), serde_json::json!(e.drev));
+                obj.insert(format!("{}_dcost", pre), serde_json::json!(e.dcost));
+                obj.insert(format!("{}_dprofit", pre), serde_json::json!(e.dprofit));
+                obj.insert(format!("{}_dprofit_sq", pre), serde_json::json!(e.dprofit_sq));
+                obj.insert(format!("{}_new_net", pre), e.new_net.into());
+                obj.insert(format!("{}_other_new", pre), e.other_new_added.into());
+                obj.insert(format!("{}_new_lost", pre), e.new_lost.into());
+            }
+        }
     }
     if let Some(out) = out {
         let solution = serde_json::json!({

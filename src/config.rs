@@ -128,11 +128,69 @@ pub struct AlnsParams {
     pub meta_delta: usize,
     /// rc7.1 (A4): bật/tắt meta-destroy (tắt thì không bao giờ dùng hai toán tử phá huỷ, bất kể `δ` và ngân sách).
     pub meta_enabled: bool,
+    /// rc8: nhánh bổ sung "stagnation-triggered targeted reconstruction" (mặc định `Off` = ALNS-DAOB rc7.1).
+    pub branch: AlnsBranchMode,
+    /// rc8: ngưỡng `H` của bộ đếm bế tắc `b` để kích hoạt nhánh (chỉ dùng khi `branch != Off`).
+    pub h: usize,
 }
 
 impl Default for AlnsParams {
     fn default() -> Self {
-        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true }
+        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true, branch: AlnsBranchMode::Off, h: 27 }
+    }
+}
+
+/// rc8 (đặc tả RC8 v1.2.1): lõi tái thiết của nhánh bổ sung trong ALNS. Ba lõi dùng chung chọn đơn mục tiêu, tập gỡ hỗn hợp và
+/// greedy completion; chỉ khác lõi. Mã CLI `alns_branch`: `0` Off, `5` M5, `2` M2, `4` M4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlnsBranchMode {
+    /// Không có nhánh: ALNS-DAOB rc7.1 nguyên vẹn.
+    #[default]
+    Off,
+    /// ALNS-M5: lõi Equal-priority.
+    EqualPriority,
+    /// ALNS-M2: lõi chèn xen kẽ không bảo vệ.
+    Unprotected,
+    /// ALNS-JCAR: lõi JCAR gốc M4 (forward check, ưu tiên tới hạn, checkpoint/rollback, veto).
+    ProtectedJcar,
+}
+
+impl AlnsBranchMode {
+    pub fn from_code(code: usize) -> Option<Self> {
+        match code {
+            0 => Some(Self::Off),
+            5 => Some(Self::EqualPriority),
+            2 => Some(Self::Unprotected),
+            4 => Some(Self::ProtectedJcar),
+            _ => None,
+        }
+    }
+    pub fn code(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::EqualPriority => 5,
+            Self::Unprotected => 2,
+            Self::ProtectedJcar => 4,
+        }
+    }
+    /// Nhãn chuẩn trong báo cáo.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "ALNS-DAOB",
+            Self::EqualPriority => "ALNS-M5",
+            Self::Unprotected => "ALNS-M2",
+            Self::ProtectedJcar => "ALNS-JCAR",
+        }
+    }
+    /// Biến thể JCAR tương ứng (B6, B7, B8 tắt); `None` khi `Off`.
+    pub fn jcar_variant(self) -> Option<JcarVariant> {
+        let mode = match self {
+            Self::Off => return None,
+            Self::EqualPriority => JcarMode::EqualPriority,
+            Self::Unprotected => JcarMode::NoForwardCheck,
+            Self::ProtectedJcar => JcarMode::Full,
+        };
+        Some(JcarVariant { target_first: false, top_k: 1, pairs: false, mode })
     }
 }
 
@@ -242,7 +300,7 @@ impl JcarVariant {
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true } }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true, branch: AlnsBranchMode::Off, h: 27 } }
     }
 }
 

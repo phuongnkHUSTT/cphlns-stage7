@@ -167,6 +167,152 @@ pub struct EpochStats {
     pub alns_segments: usize,
     /// Thời gian khởi tạo của lần họp (độ tương đồng + PAR khởi tạo), giây.
     pub init_seconds: f64,
+    /// rc8: tập gỡ của nhánh JCAR trong CP-HLNS (thiếu ở rc7.1): tổng `|Q(S)|` lúc gọi, tổng số bị gỡ (detach thành công), trong
+    /// đó cam kết / đơn mới; số lần detach thành công.
+    pub jcar_pool: usize,
+    pub jcar_removed: usize,
+    pub jcar_removed_commit: usize,
+    pub jcar_removed_new: usize,
+    pub jcar_destroyed: usize,
+    /// rc8: thống kê nhánh bổ sung của ALNS (chỉ có nghĩa khi `alns_branch ≠ Off`).
+    pub branch: BranchStats,
+}
+
+/// rc8: thống kê kinh tế của một nhóm ứng viên nhánh (so với lời giải hiện tại ngay trước vòng đó). Doanh thu = tổng `v_i` đơn mới
+/// đang được xếp, chi phí = tổng chi phí định tuyến; `Δprofit = Δrevenue − Δcost` (có dấu).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EconGroup {
+    pub n: usize,
+    pub drev: f64,
+    pub dcost: f64,
+    pub dprofit: f64,
+    pub dprofit_sq: f64,
+    /// Thay đổi ròng số đơn mới được phục vụ; số đơn mới khác (không phải mục tiêu) được thêm; số đơn mới bị mất.
+    pub new_net: i64,
+    pub other_new_added: usize,
+    pub new_lost: usize,
+}
+
+impl EconGroup {
+    pub fn add(&mut self, o: &EconGroup) {
+        self.n += o.n;
+        self.drev += o.drev;
+        self.dcost += o.dcost;
+        self.dprofit += o.dprofit;
+        self.dprofit_sq += o.dprofit_sq;
+        self.new_net += o.new_net;
+        self.other_new_added += o.other_new_added;
+        self.new_lost += o.new_lost;
+    }
+}
+
+/// Tên ba nhóm kinh tế lồng nhau (`ứng viên khả thi ⊇ SA nhận ⊇ best mới`) và hai nhóm con (giữ / không giữ đơn mục tiêu).
+pub const ECON_GROUPS: [&str; 3] = ["cand", "acc", "best"];
+pub const ECON_KEPT: [&str; 2] = ["tk", "nt"];
+
+/// rc8: bộ đếm nhánh bổ sung của ALNS (đặc tả RC8 v1.2.1, Mục 10). Mỗi lần gọi nhánh có đúng một kết cục.
+#[derive(Debug, Clone, Default)]
+pub struct BranchStats {
+    /// Số lần gọi nhánh (mỗi lần = một vòng tìm kiếm); số lần `b ≥ H` nhưng nhánh không áp dụng được.
+    pub attempts: usize,
+    pub ineligible: usize,
+    // Kết cục (cộng lại bằng `attempts`).
+    pub completed: usize,
+    pub target_failed: usize,
+    pub destroy_failed: usize,
+    pub repair_failed: usize,
+    pub timeout_target: usize,
+    pub timeout_destroy: usize,
+    pub timeout_repair: usize,
+    pub timeout_before_completion: usize,
+    pub completion_timeout: usize,
+    pub timeout_before_ls: usize,
+    pub invariant_failed: usize,
+    // Greedy completion.
+    pub completion_done: usize,
+    /// Phải bằng 0 trong mọi lần chạy hợp lệ (lỗi bất biến).
+    pub completion_failed: usize,
+    pub completion_inserted: usize,
+    // Ứng viên (sau local search, đã qua kiểm tra chính sách).
+    pub candidates: usize,
+    pub accepted: usize,
+    pub new_best: usize,
+    pub policy_violations: usize,
+    // Lân cận.
+    pub pool_sum: usize,
+    pub q_sum: usize,
+    pub removed: usize,
+    pub removed_commit: usize,
+    pub removed_new: usize,
+    // Bảo vệ cam kết (M4; M2, M5 bằng 0).
+    pub forward_checks: usize,
+    pub forward_rejects: usize,
+    pub critical_insertions: usize,
+    pub rollbacks: usize,
+    pub veto_count: usize,
+    pub checkpoints_saved: usize,
+    pub depth_sum: usize,
+    pub depth_max: usize,
+    // Đơn mục tiêu.
+    pub target_blocked: usize,
+    pub target_g_sum: f64,
+    pub target_g_n: usize,
+    pub target_inserted_core: usize,
+    pub target_margin_sum: f64,
+    pub target_margin_n: usize,
+    pub target_kept_after_completion: usize,
+    pub target_kept_candidate: usize,
+    pub target_accepted: usize,
+    pub target_new_best: usize,
+    // Tái phân công cam kết của ứng viên so với lời giải hiện tại: mọi ứng viên / ứng viên được SA nhận.
+    pub reassign_vehicle_cand: usize,
+    pub reassign_mode_cand: usize,
+    pub reassign_vehicle_acc: usize,
+    pub reassign_mode_acc: usize,
+    // Thời gian (giây): toàn bộ lần gọi tới khi có ứng viên (không gồm local search), từng thành phần, local search của ứng viên nhánh.
+    pub seconds: f64,
+    pub seconds_target: f64,
+    pub seconds_destroy: f64,
+    pub seconds_core: f64,
+    pub seconds_completion: f64,
+    pub seconds_ls: f64,
+    /// Kinh tế: `[nhóm: ứng viên / SA nhận / best mới][giữ mục tiêu / không giữ]`.
+    pub econ: [[EconGroup; 2]; 3],
+}
+
+impl BranchStats {
+    pub fn add(&mut self, o: &BranchStats) {
+        macro_rules! sum {
+            ($($f:ident),*) => { $( self.$f += o.$f; )* };
+        }
+        sum!(attempts, ineligible, completed, target_failed, destroy_failed, repair_failed, timeout_target, timeout_destroy, timeout_repair,
+            timeout_before_completion, completion_timeout, timeout_before_ls, invariant_failed, completion_done, completion_failed,
+            completion_inserted, candidates, accepted, new_best, policy_violations, pool_sum, q_sum, removed, removed_commit, removed_new,
+            forward_checks, forward_rejects, critical_insertions, rollbacks, veto_count, checkpoints_saved, depth_sum, target_blocked,
+            target_g_sum, target_g_n, target_inserted_core, target_margin_sum, target_margin_n, target_kept_after_completion,
+            target_kept_candidate, target_accepted, target_new_best, reassign_vehicle_cand, reassign_mode_cand, reassign_vehicle_acc,
+            reassign_mode_acc, seconds, seconds_target, seconds_destroy, seconds_core, seconds_completion, seconds_ls);
+        self.depth_max = self.depth_max.max(o.depth_max);
+        for g in 0..3 {
+            for k in 0..2 {
+                self.econ[g][k].add(&o.econ[g][k]);
+            }
+        }
+    }
+
+    /// Tổng các kết cục; bằng `attempts` (bất biến kế toán, Mục 10.2).
+    pub fn outcomes(&self) -> usize {
+        self.completed
+            + self.target_failed
+            + self.destroy_failed
+            + self.repair_failed
+            + self.timeout_target
+            + self.timeout_destroy
+            + self.timeout_repair
+            + self.timeout_before_completion
+            + self.completion_timeout
+            + self.invariant_failed
+    }
 }
 
 /// rc7: bộ đếm cơ chế JCAR của một nhóm ứng viên (có / không giữ đơn mục tiêu).
@@ -320,6 +466,12 @@ impl EpochStats {
         self.alns_rrp1_effective += o.alns_rrp1_effective;
         self.alns_segments += o.alns_segments;
         self.init_seconds += o.init_seconds;
+        self.jcar_pool += o.jcar_pool;
+        self.jcar_removed += o.jcar_removed;
+        self.jcar_removed_commit += o.jcar_removed_commit;
+        self.jcar_removed_new += o.jcar_removed_new;
+        self.jcar_destroyed += o.jcar_destroyed;
+        self.branch.add(&o.branch);
     }
 }
 
@@ -476,6 +628,15 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             stats.jcar_target_inserted += usize::from(trace.target_inserted);
             stats.jcar_pair_insertions += trace.pair_insertions;
             stats.jcar_dead_end += usize::from(trace.dead_end);
+            // rc8: tập gỡ của JCAR (chỉ đọc trace).
+            stats.jcar_pool += trace.pool;
+            if !trace.removed.is_empty() {
+                stats.jcar_destroyed += 1;
+                stats.jcar_removed += trace.removed.len();
+                let c = trace.removed.iter().filter(|&&i| current.class[i] == crate::epoch::RequestClass::Flexible).count();
+                stats.jcar_removed_commit += c;
+                stats.jcar_removed_new += trace.removed.len() - c;
+            }
             jcar_target = trace.target;
             if let (Some(s), Some(t)) = (result.as_ref(), trace.target) {
                 stats.jcar_target_kept += usize::from(s.is_served(t));
