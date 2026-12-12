@@ -1,29 +1,22 @@
-# Chạy trên GitHub (v1.1-rc7)
+# Chạy trên GitHub (v1.1-rc7.1)
 
-Không cần sửa gì. Đẩy mã lên repo private là workflow **cphlns-rc7** (tab **Actions**) tự chạy. Muốn chạy lại: Actions →
-cphlns-rc7 → **Run workflow**. Các workflow cũ (calibration-nhomB, cphlns-rc6) chỉ chạy tay nên không chạy lại.
+## Đưa mã lên
 
-## Đưa mã lên repo đang dùng (đã có rc5, rc6)
+Giải nén gói cập nhật, chép đè toàn bộ nội dung thư mục bên trong vào thư mục repo trên máy (chọn Replace). Nếu trước đó đã đẩy rc7,
+xoá thêm tệp `.github/workflows/rc7.yml` trong thư mục repo. Trong GitHub Desktop: Summary `v1.1-rc7.1` → Commit to master → Push origin.
 
-Giải nén gói cập nhật `rc7_cap_nhat.zip`, chép đè toàn bộ nội dung thư mục bên trong vào thư mục repo trên máy (chọn Replace), rồi
-trong GitHub Desktop: Summary `v1.1-rc7` → Commit to master → Push origin.
+Đẩy lên chỉ tự chạy **rc71-tests** (kiểm thử và hồi quy, khoảng 45 phút). Các thí nghiệm chạy tay.
 
-## Workflow làm gì (chỉ 12 instance calibration)
+## Các workflow (tab Actions → chọn tên ở cột trái → Run workflow)
 
-1. **test** (khoảng 6 phút): checksum dữ liệu, `make test`, `make regress`.
-2. Chạy song song:
-   - **regress**: chạy lại 120 lần Full gốc của nhóm B và 48 lần M2, M3 của rc6; phải trùng từng lần (in `PASS: 168/168`);
-   - **jcarpar**: M5 (120 lần) và PAR-SP-All (60 lần);
-   - **alns** (bốn máy): hiệu chỉnh ALNS-DAOB, 720 lần.
-3. **alns-select**: ghép, nghiệm thu, chọn cấu hình ALNS theo quy tắc định trước, sinh kịch bản quyết định.
-4. Chạy song song: **decision-fi** (fixed-iteration, 240 lần) và **decision-ft** (fixed-time 0,5 s mỗi lần họp, bốn máy, 600 lần;
-   mọi phương pháp của một instance chạy lần lượt trên cùng một máy).
-5. **decision**: ghép, nghiệm thu, sinh hai bảng quyết định.
+| Workflow | Nội dung | Thời gian | Artifact cần gửi |
+|---|---|---|---|
+| rc71-tests (tự chạy) | kiểm thử; chạy lại 168 lần rc5/rc6, phải trùng từng lần | ~45 phút | `logs-kiem-thu-…`, `regress-…` |
+| rc71_validation | 72 lần xác nhận ALNS và Full CP-HLNS | ~25 phút | `validation-72-…` |
+| rc71_time_pilot | pilot ngân sách fixed-time, 144 lần (6 máy) | ~25 phút | `pilot-ft-final-…` |
+| rc71_alns_calibration | hiệu chỉnh ALNS, 720 lần (4 máy) | ~50 phút | `alns-calib-final-…` |
+| rc71_m5_par | M5 và PAR-SP-All, 180 lần | ~50 phút | `m5-par-…` |
 
-Tổng cộng khoảng 3–3,5 giờ; dùng khoảng 650 phút trong hạn mức GitHub Actions.
-
-## Lấy kết quả
-
-Khi lần chạy có dấu ✓ xanh, tải ở mục **Artifacts**: `rc7-final-<số>` (bảng quyết định, cấu hình ALNS được chọn, hồi quy), và gửi
-thêm `calibration-alns`, `calibration-rc7`, `decision-fi`, `decision-fixed-time-<số>`, `regress-rc7-<số>`, `logs-kiem-thu-<số>`.
-Nếu bước nào báo đỏ, gửi nguyên artifact và log của lần chạy đó; không tự sửa mã hay kịch bản.
+Thứ tự: đợi **rc71-tests** có dấu ✓ xanh, rồi bấm chạy bốn workflow còn lại (chạy song song được). Mỗi workflow xong (✓ xanh) thì tải
+artifact ở cuối trang lần chạy và gửi cho thầy. Nếu bước nào báo đỏ, gửi nguyên artifact và log; không tự sửa mã hay kịch bản.
+Tổng cộng khoảng 600 phút trong hạn mức GitHub Actions.

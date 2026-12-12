@@ -155,6 +155,39 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
   báo cáo checker bị sửa; mô phỏng hai phần thu nhỏ (14 lần chạy) → ghép → báo cáo → PASS.
 - Thuật toán không đổi so với v1.1-rc4.
 
+## v1.1-rc7.1 (12/12/2026) — sửa lỗi kỹ thuật, bộ đếm, chuẩn hoá thí nghiệm (không đổi kiến trúc thuật toán)
+
+Theo danh sách A1–A7, B1–B4 đã thống nhất. CP-HLNS (mọi cấu hình M1–M5, chính sách cam kết, PAR) ở fixed-iteration trùng rc7 / rc6 /
+rc5: 27/27 lần chạy so với rc6 (mọi số đo trừ thời gian), 36/36 dấu vân tay so với rc5, và chạy lại thật trên calibration trùng
+`regress/rc7_reference.csv` từng bit. Kết quả ALNS thay đổi do sửa A1 (đúng như dự kiến).
+
+- **A1** meta-destroy: toán tử thứ hai chỉ gọi khi còn yêu cầu để gỡ; trước đây toán tử thứ nhất gỡ hết thì toán tử thứ hai "thất bại"
+  và cả ứng viên bị huỷ (nguồn chính của 15,7% vòng không sinh ứng viên ở rc7). Lần gọi không thực hiện không được đếm.
+- **A2** hạn chót: ALNS kiểm giữa các lần gỡ, giữa các lần đánh giá ứng viên chèn, sau tìm kiếm cục bộ chọn lọc; cả CP-HLNS và ALNS
+  không bắt đầu bước hoàn thiện ứng viên (PAR, tìm kiếm cục bộ) khi đã hết ngân sách (chỉ ảnh hưởng fixed-time).
+- **A3** bộ đếm: `destroy_attempts`, `destroy_failures`, `destroy_timeout`, `repair_attempts`, `repair_infeasible`, `repair_timeout`,
+  `candidate_timeout`, `feasible_candidates`, `accepted_candidates`, `new_best_candidates` (cả hai thuật toán); hết giờ không tính là
+  không khả thi; lần gọi sửa chữa chỉ đếm khi thực sự gọi.
+- **A4** công tắc `alns_meta` (`ameta=0|1`); lưới hiệu chỉnh ALNS: ρ × η × meta-destroy {tắt; bật, δ = 100}, vẫn 720 lần chạy.
+- **A5** kích thước lân cận (cả hai): `nb_removable`, `nb_removed`, `nb_removed_commit`, `nb_removed_new`; ALNS thêm
+  `alns_meta_two_ops`, `alns_rrp1_effective`.
+- **A6** `alns_segments` (tổng và từng lần họp); `budget_pilot.py` báo tỉ lệ lần họp chưa xong phân đoạn đầu.
+- **A7** thêm `search_iterations` (vòng thực sự tìm kiếm) cho cả hai thuật toán; giữ nguyên `iterations` để hồi quy vẫn đòi trùng tuyệt đối.
+- **B1** `compare_reference.py` nhận kịch bản, đối chiếu đủ khoá (cấu hình, instance, phương pháp, seed) và ngân sách, báo thiếu / thừa /
+  trùng ở cả hai phía; chỉ tiêu nguyên giống hệt, chỉ tiêu thực lệch ≤ 1e-9; thiếu chỉ tiêu là lỗi.
+- **B2** `decision_table.py` nhận cặp `kịch_bản=kết_quả`, đòi đủ mọi lần chạy của thiết kế (trạng thái ok, checker đạt), cùng tập seed;
+  nhãn kèm ngân sách nên không gộp ngân sách khác nhau; Wilcoxon trên trung bình theo seed, Holm trong nhóm.
+- **B3** ghi `init_seconds` (khởi tạo) và `sim_seconds` (cả lần họp của bộ mô phỏng) theo từng lần họp; ngân sách fixed-time của solver
+  gồm khởi tạo và tìm kiếm, không gồm checker.
+- **B4** workflow: `rc71_tests.yml` (tự chạy khi đẩy mã: kiểm thử, hồi quy 168 lần); chạy tay: `rc71_validation.yml` (72 lần),
+  `rc71_time_pilot.yml` (144 lần, 6 máy, mỗi máy một instance, tuần tự), `rc71_alns_calibration.yml` (720 lần), `rc71_m5_par.yml`
+  (180 lần). Bỏ `rc7.yml`.
+- **Pilot fixed-time**: `pilot_fixed_time.toml` (+6 phần) và `scripts/budget_pilot.py` (số vòng TB, P10/P50/P90, tỉ lệ đạt ≥ 1 000 vòng,
+  dừng sớm, phân đoạn ALNS, vượt ngân sách, thời gian khởi tạo / tìm kiếm / bộ mô phỏng; chọn Standard và Short budget theo quy tắc ghi
+  trước, chỉ dựa trên số vòng của Full CP-HLNS; lợi nhuận in sau, không tham gia quy tắc).
+- `select_alns.py` ghi thêm ba cấu hình tốt nhất (`top3.txt`).
+- Kiểm thử: 156 test Rust (debug và release), 14 test Python, 28/28 ca đột biến checker.
+
 ## v1.1-rc7 (12/12/2026) — ALNS-DAOB-inspired, M5, thống kê cơ chế JCAR, so sánh quyết định trên calibration
 
 Theo bản chốt ngày 12/12/2026. Mặc định của CP-HLNS giữ nguyên: M1–M4 và mọi cấu hình cũ trùng `v1.1-rc6` trên 27/27 lần chạy so
