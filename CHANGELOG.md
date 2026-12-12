@@ -170,6 +170,11 @@ hành vi; xem `docs/RC8_trien_khai.md` để đối chiếu từng mục đặc 
 | 11 | Kiểm thử mới (Rust): T01, T02, T05, T11, T12/T28, T16, T17, T18, T20/T31, T24, T25, T26/T27, T29, T30; Python `test_rc8.py`: T21, T22, T32, lịch khối |
 | CI | `rc8_tests.yml` (khi đẩy mã: test + hồi quy CP-HLNS 168 lần + ALNS Off 36 lần), `rc8_smoke.yml`, `rc8_stage.yml` (giai đoạn 2–4); `rc71_tests.yml` chỉ chạy tay |
 
+**Kịch bản giai đoạn 2** (commit sau tag `v1.1-rc8`, chỉ thêm kịch bản và ngưỡng): `scenarios/rc8/rc8_stage2*.toml` + lịch khối,
+sinh bằng `rc8_stage.py stage2` từ calibration ALNS rc7.1 (top-3: ρ 0,2/η 0,2/meta bật; ρ 0,3/η 0,2/meta tắt; ρ 0,3/η 0,8/meta bật),
+τ_short = 0,2 s, τ_standard = 1,0 s (pilot rc7.1, quy tắc định trước); bảng `[overrun]` chính thức: tỉ lệ lần họp vượt 1 ms ≤ 1%,
+P99 ≤ 0,05·τ (theo cấu hình–phương pháp), max ≤ 0,25·τ (theo lần chạy). Hồ sơ truy xuất rc7.1: `docs/ho_so/`.
+
 Kiểm tra trên máy Claude: 168 test Rust (debug và release), `test_rc3.py`, `test_rc8.py` (7), đột biến checker. Hồi quy:
 ALNS Off trùng rc7.1 36/36 (N = 1 000, tham số Li; so tóm tắt, mọi epoch, mọi kế hoạch công bố, lời giải cuối); cấu hình ALNS khác
 (ρ = 0,3, η = 0,2, meta tắt, N = 300) trùng 36/36; dấu vân tay rc5 36/36; rc6 27/27; CP-HLNS M2/M4/M5 và policy trùng rc7.1.
