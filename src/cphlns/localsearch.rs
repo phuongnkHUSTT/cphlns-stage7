@@ -178,6 +178,10 @@ fn swap_pass(state: &mut VRPState) -> bool {
             if (sb.v == VehicleType::Drone && !state.requests[a].can_drone) || (sa.v == VehicleType::Drone && !state.requests[b].can_drone) {
                 continue;
             }
+            // rc6: chính sách cam kết.
+            if !(state.vehicle_allowed(a, sb.v, sb.v_idx) && state.vehicle_allowed(b, sa.v, sa.v_idx)) {
+                continue;
+            }
             if swap_delta_cost(state, a, &sa, b, &sb) >= -1e-9 {
                 continue;
             }
@@ -243,6 +247,10 @@ fn merge_pass(state: &mut VRPState) -> bool {
 /// chỉ giữ nếu chi phí giảm, ngược lại khôi phục cả hai làn xe.
 fn try_merge(state: &mut VRPState, v: VehicleType, keep: (usize, usize), drop: (usize, usize)) -> bool {
     let (a, b) = (&state.lane(v, keep.0)[keep.1], &state.lane(v, drop.0)[drop.1]);
+    // rc6: mọi yêu cầu của `drop` chuyển sang xe `keep.0`; chính sách cam kết phải cho phép.
+    if keep.0 != drop.0 && !b.stops.iter().all(|&r| state.vehicle_allowed(r, v, keep.0)) {
+        return false;
+    }
     let orders = [[a.stops.clone(), b.stops.clone()].concat(), [b.stops.clone(), a.stops.clone()].concat()];
     let depart = f64::min(a.depart_time, b.depart_time);
     let before = state.total_cost();
@@ -304,6 +312,80 @@ mod tests {
         assert!(st.total_cost() < before);
         assert!(st.has_unique_assignments() && st.validate_global());
         assert_eq!(served_count(&st), 4);
+    }
+
+    /// rc6: biến mọi yêu cầu đang được xếp thành cam kết Flexible với phương tiện được gán là xe hiện tại.
+    fn commit_all(st: &mut VRPState, policy: crate::config::CommitmentPolicy) {
+        st.policy = policy;
+        st.home = st.assignment();
+        for i in 0..st.requests.len() {
+            if st.home[i].is_some() {
+                st.class[i] = crate::epoch::RequestClass::Flexible;
+            }
+        }
+    }
+
+    /// rc6 Vehicle-fixed: relocate, swap, merge không chuyển cam kết sang xe khác; mọi đơn vẫn ở xe được gán.
+    #[test]
+    fn vehicle_fixed_keeps_every_commitment_on_its_vehicle() {
+        let mut st = state(vec![row(10.0, false, 100.0), row(12.0, false, 100.0), row(500.0, false, 100.0), row(502.0, false, 100.0)], 2, 0, 100.0);
+        st.truck_trips[0] = vec![Trip::new(vec![0, 3], 0.0)];
+        st.truck_trips[1] = vec![Trip::new(vec![1, 2], 0.0)];
+        assert!(st.reconcile_all_trips());
+        st.unserved.clear();
+        commit_all(&mut st, crate::config::CommitmentPolicy::VehicleFixed);
+        let home = st.home.clone();
+        local_improve(&mut st, 8);
+        assert_eq!(st.assignment(), home);
+        assert!(st.validate_global() && served_count(&st) == 4);
+    }
+
+    /// rc6 Mode-fixed: vẫn được chuyển cam kết giữa hai xe tải (cùng ca với test relocate ở trên, chi phí giảm).
+    #[test]
+    fn mode_fixed_still_moves_commitments_between_trucks() {
+        let mut st = state(vec![row(10.0, false, 100.0), row(12.0, false, 100.0), row(500.0, false, 100.0), row(502.0, false, 100.0)], 2, 0, 100.0);
+        st.truck_trips[0] = vec![Trip::new(vec![0, 3], 0.0)];
+        st.truck_trips[1] = vec![Trip::new(vec![1, 2], 0.0)];
+        assert!(st.reconcile_all_trips());
+        st.unserved.clear();
+        commit_all(&mut st, crate::config::CommitmentPolicy::ModeFixed);
+        let before = st.total_cost();
+        assert!(local_improve(&mut st, 8));
+        assert!(st.total_cost() < before && st.validate_global());
+    }
+
+    /// rc6 Mode-fixed: swap đổi phương thức (ca dưới đây với Fully-flexible thì đổi được) bị chặn.
+    #[test]
+    fn mode_fixed_blocks_the_cross_mode_swap() {
+        let mut st = state(vec![row(10.0, true, 100.0), row(500.0, true, 100.0)], 1, 1, 1.0);
+        st.truck_trips[0] = vec![Trip::new(vec![1], 0.0)];
+        st.drone_trips[0] = vec![Trip::new(vec![0], 0.0)];
+        assert!(st.reconcile_all_trips());
+        st.unserved.clear();
+        let mut flexible = st.clone();
+        commit_all(&mut flexible, crate::config::CommitmentPolicy::Flexible);
+        assert!(swap_pass(&mut flexible));
+        commit_all(&mut st, crate::config::CommitmentPolicy::ModeFixed);
+        assert!(!swap_pass(&mut st));
+        assert!(!local_improve(&mut st, 8));
+    }
+
+    /// rc6: chính sách chỉ lọc vị trí của cam kết; đơn mới (chưa có phương tiện được gán) vẫn được xếp vào mọi xe.
+    #[test]
+    fn policy_filters_positions_of_commitments_only() {
+        let mut st = state(vec![row(10.0, true, 100.0), row(20.0, true, 100.0)], 2, 2, 100.0);
+        st.truck_trips[0] = vec![Trip::new(vec![0], 0.0)];
+        assert!(st.reconcile_all_trips());
+        st.unserved = [1].into_iter().collect();
+        commit_all(&mut st, crate::config::CommitmentPolicy::VehicleFixed);
+        let new_vehicles: HashSet<(VehicleType, usize)> = feasible_positions(&st, 1).iter().map(|p| (p.mode, p.vehicle_idx)).collect();
+        assert_eq!(new_vehicles.len(), 4);
+        assert!(st.detach(&HashSet::from([0])));
+        assert!(feasible_positions(&st, 0).iter().all(|p| (p.mode, p.vehicle_idx) == (VehicleType::Truck, 0)));
+        st.policy = crate::config::CommitmentPolicy::ModeFixed;
+        let modes: HashSet<VehicleType> = feasible_positions(&st, 0).iter().map(|p| p.mode).collect();
+        assert_eq!(modes, HashSet::from([VehicleType::Truck]));
+        assert!(feasible_positions(&st, 0).iter().any(|p| p.vehicle_idx == 1));
     }
 
     /// Cả hai chuyến đều đầy nên relocate bế tắc; swap chuyển đơn xa sang drone rẻ hơn.

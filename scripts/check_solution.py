@@ -332,6 +332,54 @@ def compare_locked(rep, where, trip, mode, t_next, inst, later_trips, later_name
                 + (f", về kho {trip['return']} thành {ft['return']}" if whole else ""))
 
 
+def vehicle_of(lanes):
+    """Xe (`truck0`, `drone1`, ...) phục vụ từng yêu cầu trong một kế hoạch, kể cả phần đã thực thi."""
+    out = {}
+    for lane in lanes:
+        name = f"{lane.get('mode')}{lane.get('index')}"
+        for t in lane.get("trips", []):
+            for r in t.get("stops", []):
+                out[r] = name
+    return out
+
+
+def check_policy(rep, summary, epochs, plans, final):
+    """rc6: chính sách cam kết. Phương tiện được gán = xe phục vụ đơn trong kế hoạch công bố của lần họp đơn được nhận.
+    Vehicle-fixed: mọi kế hoạch sau và lời giải cuối giữ đúng xe đó; Mode-fixed: giữ đúng loại xe. Đồng thời tính lại độc lập các
+    bộ đếm tái phân công giữa hai kế hoạch công bố liên tiếp và so với số solver báo (nếu có)."""
+    policy = summary.get("policy", "fully_flexible")
+    if policy not in ("fully_flexible", "mode_fixed", "vehicle_fixed"):
+        rep.err("summary", "policy", f"chính sách cam kết không hợp lệ {policy!r}")
+        return
+    maps = [vehicle_of(p["lanes"]) for p in plans]
+    home = {}
+    counts = {"plan_reassign_vehicle": 0, "plan_truck_to_drone": 0, "plan_drone_to_truck": 0}
+    for h, vm in enumerate(maps):
+        if h < len(epochs):
+            for i in epochs[h]["accepted"]:
+                if i in vm:
+                    home[i] = vm[i]
+        if h > 0:
+            prev = maps[h - 1]
+            for i, name in vm.items():
+                if i in prev and prev[i] != name:
+                    a, b = prev[i].rstrip("0123456789"), name.rstrip("0123456789")
+                    key = "plan_reassign_vehicle" if a == b else ("plan_truck_to_drone" if a == "truck" else "plan_drone_to_truck")
+                    counts[key] += 1
+    stages = [(f"plan{h}", vm) for h, vm in enumerate(maps)] + [("final", vehicle_of(final["lanes"]))]
+    if policy != "fully_flexible":
+        for where, vm in stages:
+            for i, h in home.items():
+                if i not in vm:
+                    continue
+                ok = vm[i] == h if policy == "vehicle_fixed" else vm[i].rstrip("0123456789") == h.rstrip("0123456789")
+                if not ok:
+                    rep.err(where, "policy", f"{policy}: cam kết được gán {h} nhưng nằm trên {vm[i]}", req=i)
+    for k, v in counts.items():
+        if k in summary and summary[k] != v:
+            rep.err("summary", "policy_counter", f"{k} solver báo khác giá trị tính lại", summary[k], v)
+
+
 def check(instance_path, solution_path, delta=None, legacy_h=40):
     inst = Instance(instance_path)
     with open(solution_path) as f:
@@ -442,6 +490,8 @@ def check(instance_path, solution_path, delta=None, legacy_h=40):
                 compare_locked(rep, f"plan{h}/{vname}/trip{k}/reverse",
                                trip, mode, times[h], inst, previous,
                                f"kế hoạch trước {h - 1}")
+
+    check_policy(rep, summary, epochs, plans, final)
 
     value = sum(inst.v[i] for i in served)
     rec = {"value": value, "cost": cost, "profit": value - cost}

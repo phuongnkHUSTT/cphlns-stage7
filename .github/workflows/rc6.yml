@@ -1,0 +1,204 @@
+# rc6: chạy tự động khi đẩy mã lên nhánh main/master, hoặc bấm "Run workflow" trong tab Actions.
+#   1) kiểm thử + hồi quy;
+#   2) song song: pilot RQ1 (90 lần chạy), calibration C1 + C2 (720 lần chạy, ba phần), và calibration nhóm B (840 lần chạy, hai phần)
+#      nếu repo chưa có lần chạy nào của workflow calibration-nhomB (đang chạy hoặc đã thành công);
+#   3) ghép, sinh báo cáo, nghiệm thu từng kịch bản.
+# Kết quả: artifact "pilot-rq1-final-<số>", "calibration-c1c2-final-<số>", "calibration-nhomB-final-<số>" (nếu chạy) và "logs-kiem-thu-<số>".
+name: cphlns-rc6
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: lệnh lỗi trong ống "| tee" vẫn làm bước thất bại
+
+concurrency:
+  group: cphlns-rc6
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      need_nhomB: ${{ steps.nhomB.outputs.need }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Phiên bản
+        run: |
+          echo "VERSION: $(cat VERSION)"
+          git describe --tags --always
+          git rev-parse HEAD
+          rustc --version; cargo --version; python3 --version
+          nproc; grep -m1 "model name" /proc/cpuinfo || true
+      - name: Có cần chạy calibration nhóm B không
+        id: nhomB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh run list -R "${{ github.repository }}" --workflow calibration_nhomB.yml --limit 50 --json status,conclusion 2>/dev/null || echo "LOI")
+          echo "Các lần chạy calibration-nhomB đã có: $runs"
+          if [ "$runs" = "LOI" ]; then need=true
+          elif echo "$runs" | python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if any(x["conclusion"]=="success" or x["status"] in ("queued","in_progress","waiting","pending","requested") for x in r) else 1)'; then need=false
+          else need=true; fi
+          echo "need=$need" >> "$GITHUB_OUTPUT"
+          echo "Chạy calibration nhóm B trong workflow này: $need"
+      - name: Kiểm tra checksum dữ liệu calibration
+        run: cd dataset/solomon_v3/calibration && sed 's|dataset/solomon_v3/calibration/||' SHA256SUMS_ban_giao.txt | grep '\.json$' | sha256sum -c -
+      - name: Kiểm thử (Python, Rust debug và release, đột biến checker)
+        run: make test 2>&1 | tee test.log
+      - name: Hồi quy với v1.0
+        run: make regress 2>&1 | tee regress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-kiem-thu-${{ github.run_number }}
+          path: |
+            test.log
+            regress.log
+          retention-days: 90
+
+  rq1:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy pilot RQ1 (90 lần chạy)
+        run: python3 scripts/run_scenario.py scenarios/pilot_rq1.toml 2>&1 | tee run_rq1.log
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/pilot_rq1 | tee results/pilot_rq1/report.log || true
+      - name: Nghiệm thu (90 lần chạy)
+        run: python3 scripts/verify_results.py scenarios/pilot_rq1.toml results/pilot_rq1 | tee results/pilot_rq1/verify.log
+      - name: Gom log
+        if: always()
+        run: cp run_rq1.log results/pilot_rq1/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-rq1-final-${{ github.run_number }}
+          path: results/pilot_rq1/
+          retention-days: 90
+
+  c1c2:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/calibration_c1c2_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/calibration_c1c2_part${{ matrix.part }}.toml results/calibration_c1c2_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: cp run_part${{ matrix.part }}.log results/calibration_c1c2_part${{ matrix.part }}/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c1c2-part${{ matrix.part }}
+          path: results/calibration_c1c2_part${{ matrix.part }}/
+          retention-days: 90
+
+  c1c2-merge:
+    needs: c1c2
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c1c2-part*
+          path: parts
+      - name: Ghép ba phần
+        run: python3 scripts/merge_results.py scenarios/calibration_c1c2.toml results/calibration_c1c2 parts/c1c2-part1 parts/c1c2-part2 parts/c1c2-part3
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/calibration_c1c2 | tee results/calibration_c1c2/report.log || true
+      - name: Nghiệm thu kết quả ghép (720 lần chạy)
+        run: python3 scripts/verify_results.py scenarios/calibration_c1c2.toml results/calibration_c1c2 | tee results/calibration_c1c2/verify.log
+      - name: Gom log
+        if: always()
+        run: cp parts/c1c2-part*/run_part*.log results/calibration_c1c2/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration-c1c2-final-${{ github.run_number }}
+          path: results/calibration_c1c2/
+          retention-days: 90
+
+  nhomB:
+    needs: test
+    if: needs.test.outputs.need_nhomB == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/calibration_nhomB_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/calibration_nhomB_part${{ matrix.part }}.toml results/calibration_nhomB_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: cp run_part${{ matrix.part }}.log results/calibration_nhomB_part${{ matrix.part }}/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nhomB-part${{ matrix.part }}
+          path: results/calibration_nhomB_part${{ matrix.part }}/
+          retention-days: 90
+
+  nhomB-merge:
+    needs: [test, nhomB]
+    if: always() && needs.test.outputs.need_nhomB == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nhomB-part*
+          path: parts
+      - name: Ghép hai phần
+        run: python3 scripts/merge_results.py scenarios/calibration_nhomB.toml results/calibration_nhomB parts/nhomB-part1 parts/nhomB-part2
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/calibration_nhomB | tee results/calibration_nhomB/report.log || true
+      - name: Nghiệm thu kết quả ghép (840 lần chạy)
+        run: python3 scripts/verify_results.py scenarios/calibration_nhomB.toml results/calibration_nhomB | tee results/calibration_nhomB/verify.log
+      - name: Gom log
+        if: always()
+        run: cp parts/nhomB-part*/run_part*.log results/calibration_nhomB/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration-nhomB-final-${{ github.run_number }}
+          path: results/calibration_nhomB/
+          retention-days: 90

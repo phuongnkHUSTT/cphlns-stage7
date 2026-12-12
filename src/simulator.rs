@@ -59,6 +59,13 @@ pub struct SimulatorStats {
     pub decision_delay_sum: f64,
     /// Số đơn được nhận theo tam phân vị khoảng cách tới kho `d(0, i)` (gần / giữa / xa; xếp hạng trong instance).
     pub accepted_by_tertile: [usize; 3],
+    /// rc6: đơn được nhận nhờ chèn thử của PAR-S-EXP (`Admission::Exploratory`).
+    pub exp_accepted: usize,
+    /// rc6: tái phân công thực sự giữa hai kế hoạch công bố liên tiếp: số cam kết (đã nhận ở epoch trước) nằm trên xe khác cùng loại /
+    /// đổi từ xe tải sang drone / đổi từ drone sang xe tải so với kế hoạch công bố của epoch trước. Cộng dồn theo epoch.
+    pub plan_reassign_vehicle: usize,
+    pub plan_truck_to_drone: usize,
+    pub plan_drone_to_truck: usize,
 }
 
 /// Bản ghi một lần họp (A8): cỡ bài toán con, ngân sách đã dùng, lý do dừng và quyết định nhận/từ chối.
@@ -102,6 +109,8 @@ pub struct Simulator {
     file_delta: Option<f64>,
     /// Khi `Some`, ghi lại kế hoạch (mọi làn xe) sau mỗi lần họp để xuất lời giải cho bộ kiểm tra độc lập (A6).
     pub plan_log: Option<Vec<serde_json::Value>>,
+    /// rc6: xe phục vụ từng yêu cầu trong kế hoạch công bố gần nhất.
+    published: Vec<Option<(VehicleType, usize)>>,
 }
 
 /// Mọi làn xe của một lời giải dưới dạng JSON (nút `0` là kho, nút `i + 1` là yêu cầu `i`).
@@ -155,8 +164,36 @@ impl Simulator {
         let mut state = VRPState::new(data, data.effective_max_wait());
         state.unserved.clear();
         state.class.iter_mut().for_each(|c| *c = RequestClass::Unrevealed);
+        state.policy = params.commitment_policy;
         let tertile = Self::distance_tertiles(&state);
-        Self { state, method, params, seed, label: String::new(), stats: SimulatorStats::default(), tertile, file_delta: data.decision_interval, plan_log: None }
+        let published = vec![None; state.requests.len()];
+        Self {
+            state,
+            method,
+            params,
+            seed,
+            label: String::new(),
+            stats: SimulatorStats::default(),
+            tertile,
+            file_delta: data.decision_interval,
+            plan_log: None,
+            published,
+        }
+    }
+
+    /// rc6: so kế hoạch cuối với phương tiện được gán lúc nhận: số cam kết `(đổi xe cùng loại, xe tải → drone, drone → xe tải)`.
+    pub fn final_reassignments(&self) -> (usize, usize, usize) {
+        let now = self.state.assignment();
+        let (mut veh, mut t2d, mut d2t) = (0, 0, 0);
+        for (h, a) in self.state.home.iter().zip(&now) {
+            match (h, a) {
+                (Some((hm, hi)), Some((am, ai))) if hm == am && hi != ai => veh += 1,
+                (Some((VehicleType::Truck, _)), Some((VehicleType::Drone, _))) => t2d += 1,
+                (Some((VehicleType::Drone, _)), Some((VehicleType::Truck, _))) => d2t += 1,
+                _ => {}
+            }
+        }
+        (veh, t2d, d2t)
     }
 
     /// Tam phân vị của `d(0, i)`: xếp hạng `k` (tăng dần, hoà thì mã nhỏ trước) thuộc nhóm `⌊3k/n⌋`.
@@ -376,6 +413,26 @@ impl Simulator {
         let (accepted, rejected) = self.state.finalize_admissions();
         self.stats.accepted += accepted;
         self.stats.rejected += rejected;
+        // rc6: phương tiện được gán của đơn vừa nhận = xe trong kế hoạch công bố này; tái phân công thực sự so với kế hoạch công bố
+        // trước (chỉ xét cam kết đã có trong kế hoạch trước, tức đã nhận từ epoch trước).
+        let assign = self.state.assignment();
+        for &(i, _) in &new_requests {
+            if self.state.class[i] != RequestClass::Rejected {
+                self.state.home[i] = assign[i];
+            }
+        }
+        for (r, (before, after)) in self.published.iter().zip(&assign).enumerate() {
+            if !self.state.class[r].is_committed() {
+                continue;
+            }
+            match (before, after) {
+                (Some((bm, bi)), Some((am, ai))) if bm == am && bi != ai => self.stats.plan_reassign_vehicle += 1,
+                (Some((VehicleType::Truck, _)), Some((VehicleType::Drone, _))) => self.stats.plan_truck_to_drone += 1,
+                (Some((VehicleType::Drone, _)), Some((VehicleType::Truck, _))) => self.stats.plan_drone_to_truck += 1,
+                _ => {}
+            }
+        }
+        self.published = assign;
         let (acc_ids, rej_ids): (Vec<usize>, Vec<usize>) =
             new_requests.iter().map(|&(i, _)| i).partition(|&i| self.state.class[i] != RequestClass::Rejected);
         if let Some(log) = self.plan_log.as_mut() {
@@ -403,8 +460,9 @@ impl Simulator {
                 *[&mut self.stats.rej_infeasible, &mut self.stats.rej_unprofitable, &mut self.stats.rej_capacity][class as usize] += 1;
             } else {
                 self.stats.accepted_by_tertile[self.tertile[i]] += 1;
-                self.stats.pair_accepted += usize::from(self.state.admission[i] != Admission::Single);
                 let adm = self.state.admission[i];
+                self.stats.pair_accepted += usize::from(adm.is_pair());
+                self.stats.exp_accepted += usize::from(adm == Admission::Exploratory);
                 self.stats.pair_neg_accepted += usize::from(matches!(adm, Admission::NegativePair | Admission::FeasibilityPair));
                 self.stats.pair_econ_accepted += usize::from(adm == Admission::NegativePair);
                 self.stats.pair_feas_accepted += usize::from(adm == Admission::FeasibilityPair);
@@ -415,6 +473,31 @@ impl Simulator {
 
 #[cfg(test)]
 mod tests {
+    /// rc6: chạy trọn chân trời một pilot V3 với ba chính sách. Vehicle-fixed: không cam kết nào đổi xe giữa hai kế hoạch công bố và
+    /// kế hoạch cuối khớp phương tiện được gán; Mode-fixed: không đổi phương thức. Mọi bất biến khác giữ nguyên.
+    #[test]
+    fn commitment_policies_hold_over_a_whole_horizon() {
+        use crate::config::CommitmentPolicy::*;
+        let data = crate::convert::load_input("dataset/pilot_v3/R201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json").expect("pilot V3");
+        let mut moved_flexible = 0;
+        for policy in [Flexible, ModeFixed, VehicleFixed] {
+            let params = AlgoParams { max_iterations: 40, epoch_time_limit: f64::INFINITY, commitment_policy: policy, n_jcar: 9, ..AlgoParams::calibrated() };
+            let mut sim = Simulator::new(&data, Method::Full, params, 7);
+            sim.run();
+            let s = &sim.stats;
+            assert_eq!((s.commitment_violations, s.continuation_repairs, s.split_failures), (0, 0, 0));
+            let accepted = sim.state.class.iter().filter(|c| c.is_committed()).count();
+            assert_eq!(sim.state.home.iter().filter(|h| h.is_some()).count(), accepted, "mọi cam kết phải có phương tiện được gán");
+            let (veh, t2d, d2t) = sim.final_reassignments();
+            match policy {
+                VehicleFixed => assert_eq!((s.plan_reassign_vehicle, s.plan_truck_to_drone, s.plan_drone_to_truck, veh, t2d, d2t), (0, 0, 0, 0, 0, 0)),
+                ModeFixed => assert_eq!((s.plan_truck_to_drone, s.plan_drone_to_truck, t2d, d2t), (0, 0, 0, 0)),
+                Flexible => moved_flexible = s.plan_reassign_vehicle + s.plan_truck_to_drone + s.plan_drone_to_truck,
+            }
+        }
+        assert!(moved_flexible > 0, "Fully-flexible phải có tái phân công trên pilot này");
+    }
+
     /// A7: một chuyến xe tải dài bị tách qua nhiều lần họp. Mười khách trên một đường thẳng, biết hết từ đầu, một xe tải;
     /// Δ = 15 nên xe đang chạy khi họp nhiều lần. Các mảnh phải nối liền (mảnh sau bắt đầu ở điểm dừng cuối của mảnh trước),
     /// giữ nguyên thứ tự và mốc giờ đã thực thi, phục vụ mỗi khách đúng một lần.

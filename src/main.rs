@@ -55,6 +55,8 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         (Fixed-Time). delta= ghi đè Δ của tệp; tệp không có Δ thì dùng lưới cũ t_h = hT/H (epochs=H, mặc định 40).
         In một dòng JSON số đo; out= ghi lời giải đầy đủ cho scripts/check_solution.py.
         Ablation và nhóm B: sa=0 (bỏ SA), jcar=0 (bỏ JCAR), jcar_target=1 (B6 ưu tiên j*), jcar_topk=K (B7), jcar_pairs=1 (B8).
+        rc6: jcar_mode=1|2|3|4 (M1 mandatory-first, M2 không forward check, M3 không quay lui, M4 JCAR gốc; mặc định 4),
+        policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
 
   --convert <tệp.json> [out=tệp_ra.json]
         In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
@@ -213,7 +215,11 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
             target_first: args.usize("jcar_target", 0) != 0,
             top_k: args.usize("jcar_topk", 1).max(1),
             pairs: args.usize("jcar_pairs", 0) != 0,
+            mode: config::JcarMode::from_code(args.usize("jcar_mode", 4)).ok_or("jcar_mode phải là 1, 2, 3 hoặc 4 (M1…M4)")?,
         },
+        commitment_policy: config::CommitmentPolicy::from_code(args.usize("policy", 0))
+            .ok_or("policy phải là 0 (fully-flexible), 1 (mode-fixed) hoặc 2 (vehicle-fixed)")?,
+        par_exp_trials: args.usize("par_exp", 0),
         ..base
     };
     let seed = args.usize("seed", 42) as u32;
@@ -235,6 +241,10 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
     let count_reason = |r: cphlns::StopReason| stats.epoch_log.iter().filter(|e| e.stop_reason == r).count();
     let over = time.map(|lim| secs.iter().map(|&s| (s - lim).max(0.0)).collect::<Vec<f64>>()).unwrap_or_default();
     let classes: Vec<String> = st.class.iter().map(|c| format!("{:?}", c)).collect();
+    let assign = st.assignment();
+    let served_truck = assign.iter().filter(|a| matches!(a, Some((common::VehicleType::Truck, _)))).count();
+    let served_drone = assign.iter().filter(|a| matches!(a, Some((common::VehicleType::Drone, _)))).count();
+    let (fin_veh, fin_t2d, fin_d2t) = sim.final_reassignments();
     let summary = serde_json::json!({
         "status": "ok",
         "instance": path, "method": method.label(), "seed": seed,
@@ -245,6 +255,17 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "gamma": params.gamma, "n_jcar": params.n_jcar, "n_anc": params.n_anc, "k": params.k_related,
         "sa": params.simulated_annealing, "jcar_enabled": params.jcar_enabled,
         "jcar_target": params.jcar_variant.target_first, "jcar_topk": params.jcar_variant.top_k, "jcar_pairs": params.jcar_variant.pairs,
+        "jcar_mode": params.jcar_variant.mode.code(), "policy": params.commitment_policy.label(), "par_exp": params.par_exp_trials,
+        "served_truck": served_truck, "served_drone": served_drone,
+        "plan_reassign_vehicle": stats.plan_reassign_vehicle, "plan_truck_to_drone": stats.plan_truck_to_drone,
+        "plan_drone_to_truck": stats.plan_drone_to_truck,
+        "final_reassign_vehicle": fin_veh, "final_truck_to_drone": fin_t2d, "final_drone_to_truck": fin_d2t,
+        "search_reassign_vehicle": stats.search.search_reassign_vehicle, "search_truck_to_drone": stats.search.search_truck_to_drone,
+        "search_drone_to_truck": stats.search.search_drone_to_truck,
+        "jcar_reassign_vehicle": stats.search.jcar_reassign_vehicle, "jcar_reassign_mode": stats.search.jcar_reassign_mode,
+        "jcar_dead_end": stats.search.jcar_dead_end,
+        "par_pair_evals": stats.search.par_pair_evals, "par_pair_insertions": stats.search.par_pair_insertions,
+        "exp_trials": stats.search.exp_trials, "exp_success": stats.search.exp_success, "exp_accepted": stats.exp_accepted,
         "profit": p.net(), "value": p.value, "cost": p.cost,
         "accepted": stats.accepted, "rejected": stats.rejected,
         "epochs": stats.epochs, "iterations": stats.search.iterations,

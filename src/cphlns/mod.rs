@@ -100,9 +100,57 @@ pub struct EpochStats {
     pub jcar_profit_gain_accepted: f64,
     /// Thời gian thực trong các lần gọi JCAR (giây, không gồm cải thiện cục bộ và đánh giá SA).
     pub jcar_seconds: f64,
+    // Bộ đếm rc6 (chỉ đọc, không đổi lựa chọn).
+    /// Số lần JCAR bị huỷ vì một cam kết hết chỗ (M1–M3 không quay lui; M4 hết điểm quay lui).
+    pub jcar_dead_end: usize,
+    /// Tái phân công trong tìm kiếm: ở mỗi ứng viên được SA chấp nhận, số cam kết Flexible đổi sang xe khác cùng loại so với lời giải
+    /// hiện tại ngay trước đó (cộng dồn theo lần chấp nhận, không phải số cam kết khác nhau).
+    pub search_reassign_vehicle: usize,
+    /// Như trên, số cam kết đổi từ xe tải sang drone.
+    pub search_truck_to_drone: usize,
+    /// Như trên, số cam kết đổi từ drone sang xe tải.
+    pub search_drone_to_truck: usize,
+    /// Riêng các ứng viên JCAR được chấp nhận: số cam kết đổi xe cùng loại / đổi phương thức so với lời giải hiện tại.
+    pub jcar_reassign_vehicle: usize,
+    pub jcar_reassign_mode: usize,
+    /// PAR: số cặp được đánh giá chính xác và số lần chèn cặp (mọi lời giải trung gian).
+    pub par_pair_evals: usize,
+    pub par_pair_insertions: usize,
+    /// PAR-S-EXP: số lần chèn thử đơn lỗ và số lần được giữ lại.
+    pub exp_trials: usize,
+    pub exp_success: usize,
+}
+
+/// rc6: số cam kết Flexible của `after` nằm trên xe khác so với `before`: `(đổi xe cùng loại, xe tải → drone, drone → xe tải)`.
+/// Chỉ xét cam kết có mặt trên lộ trình ở cả hai lời giải.
+pub fn reassignments(before: &[Option<(crate::common::VehicleType, usize)>], after: &VRPState) -> (usize, usize, usize) {
+    use crate::common::VehicleType::{Drone, Truck};
+    let now = after.assignment();
+    let (mut veh, mut t2d, mut d2t) = (0, 0, 0);
+    for (r, (b, a)) in before.iter().zip(&now).enumerate() {
+        if after.class[r] != crate::epoch::RequestClass::Flexible {
+            continue;
+        }
+        match (b, a) {
+            (Some((bm, bi)), Some((am, ai))) if bm == am && bi != ai => veh += 1,
+            (Some((Truck, _)), Some((Drone, _))) => t2d += 1,
+            (Some((Drone, _)), Some((Truck, _))) => d2t += 1,
+            _ => {}
+        }
+    }
+    (veh, t2d, d2t)
 }
 
 impl EpochStats {
+    /// rc6: chuyển bộ đếm luồng của PAR vào thống kê của lần họp.
+    fn take_par_counters(&mut self) {
+        let c = par::take_counters();
+        self.par_pair_evals += c.pair_evals;
+        self.par_pair_insertions += c.pair_insertions;
+        self.exp_trials += c.exp_trials;
+        self.exp_success += c.exp_success;
+    }
+
     /// Cộng bộ đếm của thêm một epoch.
     pub fn add(&mut self, o: &EpochStats) {
         self.stop_reason = o.stop_reason;
@@ -129,6 +177,16 @@ impl EpochStats {
         self.jcar_profit_gain += o.jcar_profit_gain;
         self.jcar_profit_gain_accepted += o.jcar_profit_gain_accepted;
         self.jcar_seconds += o.jcar_seconds;
+        self.jcar_dead_end += o.jcar_dead_end;
+        self.search_reassign_vehicle += o.search_reassign_vehicle;
+        self.search_truck_to_drone += o.search_truck_to_drone;
+        self.search_drone_to_truck += o.search_drone_to_truck;
+        self.jcar_reassign_vehicle += o.jcar_reassign_vehicle;
+        self.jcar_reassign_mode += o.jcar_reassign_mode;
+        self.par_pair_evals += o.par_pair_evals;
+        self.par_pair_insertions += o.par_pair_insertions;
+        self.exp_trials += o.exp_trials;
+        self.exp_success += o.exp_success;
     }
 }
 
@@ -221,7 +279,9 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
 
     // Dòng 1 (Algorithm 5): `S ← PAR(S^cont)`, `S^best ← S`.
     let mut current = state.clone();
-    par::par_sp_r(&mut current, &rel, params);
+    // rc6: bộ đếm của PAR (cặp, PAR-S-EXP) tính riêng cho lần họp này.
+    let _ = par::take_counters();
+    par::par(&mut current, &rel, params);
     if method == Method::GreedyParLs {
         localsearch::local_improve(&mut current, LOCAL_SEARCH_PASSES);
     }
@@ -229,6 +289,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     stats.q_size = current.removable_requests().len();
     // Greedy-PAR (và biến thể Greedy-PAR+LS) dừng ngay sau khởi tạo.
     if matches!(method, Method::GreedyPar | Method::GreedyParLs) {
+        stats.take_par_counters();
         stats.stop_reason = StopReason::Greedy;
         stats.seconds = started.elapsed().as_secs_f64();
         stats.timeout_in = crate::deadline::tripped();
@@ -247,6 +308,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     // `work` là bộ đệm ứng viên `S'`, ghi đè bằng `reuse_from` thay vì `clone()` mỗi vòng.
     let mut work = current.clone();
     let mut current_profit = current.incremental_profit(cont_cost);
+    let mut current_assign = current.assignment();
     let mut best_profit = best.incremental_profit(cont_cost);
     // Đặt lại con trỏ về đầu một vòng cấp yêu cầu mới: `B ← {1, 2}`, `d ∼ Unif(B)`, `r ← 1` (rút một số từ `rng`).
     let reset = |b: &mut RequestLevelSet, d: &mut u8, r: &mut usize, rng: &mut Rng| {
@@ -272,6 +334,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             stats.jcar_seconds += t0.elapsed().as_secs_f64();
             stats.jcar_target_inserted += usize::from(trace.target_inserted);
             stats.jcar_pair_insertions += trace.pair_insertions;
+            stats.jcar_dead_end += usize::from(trace.dead_end);
             jcar_target = trace.target;
             if let (Some(s), Some(t)) = (result.as_ref(), trace.target) {
                 stats.jcar_target_kept += usize::from(s.is_served(t));
@@ -314,7 +377,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
         if has_candidate {
             stats.candidates += 1;
             if needs_par {
-                par::par_sp_r(&mut work, &rel, params);
+                par::par(&mut work, &rel, params);
             }
             localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
             debug_assert!(work.is_complete(), "ứng viên phải phủ đủ cam kết");
@@ -354,8 +417,18 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
                 }
             }
             if accept {
+                // rc6: tái phân công trong tìm kiếm, so với lời giải hiện tại ngay trước khi chấp nhận.
+                let (veh, t2d, d2t) = reassignments(&current_assign, &work);
+                stats.search_reassign_vehicle += veh;
+                stats.search_truck_to_drone += t2d;
+                stats.search_drone_to_truck += d2t;
+                if jcar_ready {
+                    stats.jcar_reassign_vehicle += veh;
+                    stats.jcar_reassign_mode += t2d + d2t;
+                }
                 std::mem::swap(&mut current, &mut work);
                 current_profit = cand_profit;
+                current_assign = current.assignment();
             }
         }
 
@@ -392,6 +465,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             crate::config::budget_progress(stats.iterations, params.max_iterations, started.elapsed().as_secs_f64(), params.epoch_time_limit),
         );
     }
+    stats.take_par_counters();
     stats.stop_reason = stop_reason.unwrap_or(if stats.iterations >= params.max_iterations { StopReason::Iterations } else { StopReason::Time });
     stats.seconds = started.elapsed().as_secs_f64();
     stats.timeout_in = crate::deadline::tripped().or(if stats.stop_reason == StopReason::Time { Some("loop") } else { None });

@@ -106,6 +106,81 @@ pub struct AlgoParams {
     pub jcar_enabled: bool,
     /// Nhóm B, các biến thể của JCAR (mặc định = Algorithm 4 nguyên bản).
     pub jcar_variant: JcarVariant,
+    /// rc6: quyền tái phân công cam kết đã nhận (mặc định `Flexible` = cách làm hiện tại). Áp cho mọi phương pháp.
+    pub commitment_policy: CommitmentPolicy,
+    /// rc6 PAR-S-EXP: số lần chèn thử một đơn lỗ tối đa trong mỗi lần gọi PAR (`0` = tắt, đúng Algorithm 3).
+    pub par_exp_trials: usize,
+}
+
+/// rc6 (RQ1): quyền tái phân công một cam kết sau epoch nó được nhận. "Phương tiện được gán" là phương tiện phục vụ đơn trong
+/// kế hoạch công bố cuối epoch đơn được nhận chính thức. Cả ba chính sách giữ nguyên quy tắc khoá trạng thái thực thi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommitmentPolicy {
+    /// Fully-flexible: đổi thứ tự, đổi chuyến, đổi xe cùng loại và đổi truck ↔ drone (như v1.1).
+    #[default]
+    Flexible,
+    /// Mode-fixed: được đổi sang xe khác cùng loại, không đổi phương thức.
+    ModeFixed,
+    /// Vehicle-fixed: chỉ được đổi thứ tự và đổi chuyến trên chính phương tiện được gán.
+    VehicleFixed,
+}
+
+impl CommitmentPolicy {
+    /// Mã số dùng trên dòng lệnh và trong kịch bản: `0` Flexible, `1` Mode-fixed, `2` Vehicle-fixed.
+    pub fn from_code(code: usize) -> Option<Self> {
+        match code {
+            0 => Some(Self::Flexible),
+            1 => Some(Self::ModeFixed),
+            2 => Some(Self::VehicleFixed),
+            _ => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Flexible => "fully_flexible",
+            Self::ModeFixed => "mode_fixed",
+            Self::VehicleFixed => "vehicle_fixed",
+        }
+    }
+}
+
+/// rc6 (C1): cơ chế tái thiết của JCAR. Cả bốn dùng cùng đơn mục tiêu, cùng tập bị gỡ, cùng luật xếp hạng cam kết (R3) và đơn mới
+/// (PAR), cùng cách đánh giá vị trí chèn; chỉ khác ở ba điểm: chèn xen kẽ, kiểm tra trước (forward checking), quay lui + veto.
+/// Lần tái thiết không phủ đủ cam kết thì bị huỷ (không có ứng viên).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JcarMode {
+    /// M1 Mandatory-first (≈ RIPP-2 của Li et al. 2016): chèn lại hết cam kết theo R3 rồi mới PAR.
+    MandatoryFirst,
+    /// M2 Li-inspired (≈ RIPP-1): chèn xen kẽ; đơn mới có lãi được chèn ngay, không kiểm cam kết còn chỗ, không ưu tiên cam kết tới
+    /// hạn; có cam kết hết chỗ thì huỷ.
+    NoForwardCheck,
+    /// M3 Forward-checking: như M4 (kiểm cam kết còn chỗ trước khi chèn đơn mới, chèn ngay cam kết tới hạn) nhưng không quay lui:
+    /// có cam kết hết chỗ thì huỷ.
+    NoRollback,
+    /// M4 JCAR gốc (Algorithm 4): chèn xen kẽ, forward checking, quay lui + veto.
+    #[default]
+    Full,
+}
+
+impl JcarMode {
+    /// Mã số dùng trên dòng lệnh và trong kịch bản: `1`…`4` ứng với M1…M4.
+    pub fn from_code(code: usize) -> Option<Self> {
+        match code {
+            1 => Some(Self::MandatoryFirst),
+            2 => Some(Self::NoForwardCheck),
+            3 => Some(Self::NoRollback),
+            4 => Some(Self::Full),
+            _ => None,
+        }
+    }
+    pub fn code(self) -> usize {
+        match self {
+            Self::MandatoryFirst => 1,
+            Self::NoForwardCheck => 2,
+            Self::NoRollback => 3,
+            Self::Full => 4,
+        }
+    }
 }
 
 /// Nhóm B: các thay đổi của JCAR, bật/tắt độc lập để chạy ablation. Mặc định (`false`, `1`, `false`) đúng là Algorithm 4.
@@ -118,24 +193,26 @@ pub struct JcarVariant {
     pub top_k: usize,
     /// B8: ứng viên ở bước chèn xen kẽ gồm cả cặp của PAR-SP-R (đơn neo × `K` đối tác), không chỉ đơn lẻ.
     pub pairs: bool,
+    /// rc6 (C1): cơ chế tái thiết M1–M4 (mặc định M4 = Algorithm 4).
+    pub mode: JcarMode,
 }
 
 impl Default for JcarVariant {
     fn default() -> Self {
-        Self { target_first: false, top_k: 1, pairs: false }
+        Self { target_first: false, top_k: 1, pairs: false, mode: JcarMode::Full }
     }
 }
 
 impl JcarVariant {
-    /// `true` khi đúng là Algorithm 4 nguyên bản.
-    pub fn is_original(&self) -> bool {
-        *self == Self::default()
+    /// Luật chọn đơn mới ở bước chèn xen kẽ là luật gốc (không bật B6, B7, B8), bất kể cơ chế M1–M4.
+    pub fn original_selection(&self) -> bool {
+        !self.target_first && self.top_k <= 1 && !self.pairs
     }
 }
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default() }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0 }
     }
 }
 

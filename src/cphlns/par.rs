@@ -54,6 +54,97 @@ struct Candidate {
 }
 
 // -----------------------------------------------------------------------------
+// Bộ đếm rc6 (chỉ đọc, không đổi lựa chọn): cặp được đánh giá / được chèn và các lần chèn thử của PAR-S-EXP
+// -----------------------------------------------------------------------------
+
+/// Bộ đếm của PAR, cộng dồn theo luồng; `solve_epoch` lấy ra (và đặt lại) bằng `take_counters`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ParCounters {
+    /// Số cặp `(i, j)` được đánh giá chính xác (gọi `joint_positions`).
+    pub pair_evals: usize,
+    /// Số lần chèn một cặp (trong mọi lời giải trung gian).
+    pub pair_insertions: usize,
+    /// PAR-S-EXP: số lần chèn thử một đơn lỗ.
+    pub exp_trials: usize,
+    /// PAR-S-EXP: số lần chèn thử được giữ lại (tổng `P_h` tăng).
+    pub exp_success: usize,
+}
+
+thread_local! {
+    static COUNTERS: std::cell::Cell<ParCounters> = const { std::cell::Cell::new(ParCounters { pair_evals: 0, pair_insertions: 0, exp_trials: 0, exp_success: 0 }) };
+}
+
+fn bump(f: impl FnOnce(&mut ParCounters)) {
+    COUNTERS.with(|c| {
+        let mut v = c.get();
+        f(&mut v);
+        c.set(v);
+    });
+}
+
+/// Lấy bộ đếm đã cộng dồn và đặt lại về 0.
+pub fn take_counters() -> ParCounters {
+    COUNTERS.with(|c| c.replace(ParCounters::default()))
+}
+
+// -----------------------------------------------------------------------------
+// Điểm vào: PAR-SP-R, kèm PAR-S-EXP khi bật
+// -----------------------------------------------------------------------------
+
+/// Điểm vào của mọi nơi nhận đơn mới. `par_exp_trials = 0`: đúng `par_sp_r` (Algorithm 3).
+///
+/// rc6 PAR-S-EXP (`par_exp_trials = E > 0`), phỏng theo chính sách chèn đơn lỗ của Li et al. (2016): sau khi PAR-SP-R dừng
+/// (không còn ứng viên có lãi), chèn thử lần lượt các đơn mới còn chèn được, đơn có lợi nhuận biên đơn lẻ tốt nhất trước (hoà
+/// thì mã nhỏ), mỗi đơn vào vị trí tốt nhất của nó, rồi chạy lại PAR-SP-R trên bản sao. Chỉ giữ bản sao khi
+/// `Σ v_i(đơn mới đã chèn) − C(S)` tăng vượt `ε_P`, tức lần chèn lỗ đã được các lần chèn sau bù lại; giữ được thì lặp lại từ đầu.
+/// Tổng số lần chèn thử trong một lần gọi không quá `E`. Không bao giờ giữ một lời giải kém hơn chỉ vì đã chèn thử.
+pub fn par(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) -> usize {
+    let mut admitted = par_sp_r(state, rel, params);
+    let mut trials_left = params.par_exp_trials;
+    let gain = |st: &VRPState| st.admitted_new_value() - st.total_cost();
+    'rounds: while trials_left > 0 {
+        let mut ranked: Vec<(usize, Position, f64)> = Vec::new();
+        for i in state.unassigned_new() {
+            if crate::deadline::expired("par") {
+                break 'rounds;
+            }
+            let value = state.requests[i].value;
+            if let Some(p) = feasible_positions(state, i).into_iter().next() {
+                let profit = value - p.delta_cost;
+                ranked.push((i, p, profit));
+            }
+        }
+        ranked.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(Ordering::Equal).then_with(|| a.0.cmp(&b.0)));
+        let base = gain(state);
+        let mut kept = false;
+        for (i, pos, _) in ranked {
+            if trials_left == 0 || crate::deadline::expired("par") {
+                break 'rounds;
+            }
+            trials_left -= 1;
+            bump(|c| c.exp_trials += 1);
+            let mut probe = state.clone();
+            if !apply(&mut probe, i, &pos) {
+                continue;
+            }
+            probe.admission[i] = Admission::Exploratory;
+            let more = par_sp_r(&mut probe, rel, params);
+            if more > 0 && gain(&probe) > base + params.eps_profit {
+                *state = probe;
+                admitted += 1 + more;
+                bump(|c| c.exp_success += 1);
+                kept = true;
+                break;
+            }
+        }
+        if !kept {
+            break;
+        }
+    }
+    admitted
+}
+
+// -----------------------------------------------------------------------------
 // Vòng tái thiết chính: Algorithm 3
 // -----------------------------------------------------------------------------
 
@@ -93,6 +184,7 @@ pub fn par_sp_r(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) ->
                 return admitted;
             }
             let value = state.requests[i].value + state.requests[j].value;
+            bump(|c| c.pair_evals += 1);
             for plan in joint_positions(state, i, j) {
                 candidates.push(Candidate { marginal_profit: value - plan.delta_cost, group: Group::Pair(i, j, plan) });
             }
@@ -113,6 +205,7 @@ pub fn par_sp_r(state: &mut VRPState, rel: &Relatedness, params: &AlgoParams) ->
                 match &chosen.group {
                     Group::Single(i, _) => state.admission[*i] = Admission::Single,
                     Group::Pair(i, j, _) => {
+                        bump(|c| c.pair_insertions += 1);
                         let (bi, bj) = (single_best(*i), single_best(*j));
                         let tag = if bi == f64::NEG_INFINITY || bj == f64::NEG_INFINITY {
                             Admission::FeasibilityPair
@@ -378,6 +471,35 @@ mod tests {
         assert_eq!(run(&mut st, &params()), 1);
         assert!(st.unassigned_new().contains(&1));
         assert!(st.profit().net() > 0.0);
+    }
+
+    /// rc6 PAR-S-EXP: với `n_anc = 0` (PAR-S) cặp đi riêng đều lỗ bị bỏ; chèn thử một đơn lỗ rồi để PAR-S nhận đơn kia thì tổng có lãi.
+    #[test]
+    fn exploration_admits_what_par_s_misses() {
+        let p0 = AlgoParams { n_anc: 0, ..params() };
+        let mut st = far_pair(2);
+        let rel = Relatedness::build(&st);
+        assert_eq!(par(&mut st, &rel, &p0), 0);
+        let _ = take_counters();
+        let p1 = AlgoParams { par_exp_trials: 1, ..p0 };
+        assert_eq!(par(&mut st, &rel, &p1), 2);
+        assert!(st.profit().net() > 0.0);
+        assert!((0..2).any(|i| st.admission[i] == Admission::Exploratory));
+        let c = take_counters();
+        assert_eq!((c.exp_trials, c.exp_success), (1, 1));
+    }
+
+    /// rc6 PAR-S-EXP: chèn thử không bù được thì bỏ, lời giải giữ nguyên; số lần thử không vượt ngân sách.
+    #[test]
+    fn exploration_never_keeps_a_worse_solution() {
+        let mut st = state(vec![vec![300.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 10.0, 0.0], vec![-300.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6, 10.0, 0.0]], 2);
+        let rel = Relatedness::build(&st);
+        let _ = take_counters();
+        let p = AlgoParams { n_anc: 0, par_exp_trials: 5, ..params() };
+        assert_eq!(par(&mut st, &rel, &p), 0);
+        assert_eq!(st.unassigned_new().len(), 2);
+        assert!(st.trips().next().is_none());
+        assert!(take_counters().exp_trials <= 5);
     }
 
     /// Lý do có ứng viên cặp: nhận một cặp mà từng đơn lẻ đều lỗ.

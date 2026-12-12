@@ -138,6 +138,10 @@ pub fn feasible_positions(state: &VRPState, req_id: usize) -> Vec<Position> {
             continue;
         }
         for v_idx in 0..state.fleet(mode).len() {
+            // rc6: chính sách cam kết (Mode-fixed / Vehicle-fixed) loại các xe cam kết không được chuyển sang.
+            if !state.vehicle_allowed(req_id, mode, v_idx) {
+                continue;
+            }
             out.append(&mut lane_positions(state, req_id, mode, v_idx, &c));
         }
     }
@@ -210,6 +214,9 @@ pub fn joint_positions(state: &VRPState, i: usize, j: usize) -> Vec<JointPlan> {
             continue;
         }
         for (v_idx, trips) in state.fleet(mode).iter().enumerate() {
+            if !(state.vehicle_allowed(i, mode, v_idx) && state.vehicle_allowed(j, mode, v_idx)) {
+                continue;
+            }
             // Loại 1: cả hai vào một operation có sẵn; thử cả hai thứ tự `(i, j)`, `(j, i)` và mọi cặp chỗ `p ≤ q`.
             for (t_idx, trip) in trips.iter().enumerate() {
                 let Some((min_pos, dep)) = open_operation(trips, t_idx, now, &c, load, release) else { continue };

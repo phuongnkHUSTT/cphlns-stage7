@@ -276,6 +276,24 @@ def main(ipath, spath, legacy_h=40):
     if hit:
         case("kế hoạch kế tiếp sửa phần đã khoá", "past_modified", inst, s23)
 
+    # rc6: chính sách cam kết và bộ đếm tái phân công. Lời giải gốc chạy Fully-flexible; nếu có cam kết đổi xe giữa hai kế hoạch
+    # công bố thì khai man chính sách Vehicle-fixed / Mode-fixed phải bị bắt; khai sai bộ đếm cũng phải bị bắt.
+    s24 = copy.deepcopy(sol)
+    s24["summary"]["policy"] = "vehicle_fixed"
+    maps = [cs.vehicle_of(p["lanes"]) for p in sol["plans"]]
+    moved = any(i in maps[h - 1] and maps[h - 1][i] != v for h in range(1, len(maps)) for i, v in maps[h].items())
+    if moved:
+        case("khai man Vehicle-fixed", "policy", inst, s24)
+    mode_moved = any(i in maps[h - 1] and maps[h - 1][i][:5] != v[:5] for h in range(1, len(maps)) for i, v in maps[h].items())
+    if mode_moved:
+        s25 = copy.deepcopy(sol)
+        s25["summary"]["policy"] = "mode_fixed"
+        case("khai man Mode-fixed", "policy", inst, s25)
+    if "plan_reassign_vehicle" in sol["summary"]:
+        s26 = copy.deepcopy(sol)
+        s26["summary"]["plan_reassign_vehicle"] += 1
+        case("sai bộ đếm tái phân công", "policy_counter", inst, s26)
+
     width = max(len(r[0]) for r in results)
     bad = 0
     for name, expect, got, ok in results:

@@ -215,6 +215,27 @@ def main(out_dir):
     lines.append("jcar_target_inserted: số lần gọi mà đơn mục tiêu từng được chèn; _kept: JCAR trả lời giải có đơn mục tiêu; _accepted: ứng viên có đơn mục tiêu được SA chấp nhận; "
                  "jcar_pair_insertions: số lần chèn cặp trong JCAR; jcar_net_served(_accepted): thay đổi ròng số đơn phục vụ; jcar_profit_gain_accepted: tổng thay đổi lợi nhuận của ứng viên JCAR được chấp nhận; jcar_seconds: thời gian trong JCAR.")
 
+    # rc6: phương thức phục vụ, tái phân công cam kết (giữa kế hoạch công bố / so với lúc nhận / trong tìm kiếm), JCAR M1–M4, PAR.
+    keys6 = ["served_truck", "served_drone", "plan_reassign_vehicle", "plan_truck_to_drone", "plan_drone_to_truck",
+             "final_reassign_vehicle", "final_truck_to_drone", "final_drone_to_truck",
+             "search_reassign_vehicle", "search_truck_to_drone", "search_drone_to_truck",
+             "jcar_dead_end", "jcar_reassign_vehicle", "jcar_reassign_mode", "par_pair_evals", "par_pair_insertions",
+             "exp_trials", "exp_success", "exp_accepted"]
+    if ok and all(k in ok[0] for k in keys6):
+        lines += ["## Bộ đếm rc6 (trung bình mỗi lần chạy)", "",
+                  "| Cấu hình | Phương pháp | policy | jcar_mode | " + " | ".join(keys6) + " |", "|---|---|---|---|" + "---|" * len(keys6)]
+        for c, m in combos:
+            rs = [r for r in ok if r["config"] == c and r["method"] == m]
+            lines.append(f"| {c} | {m} | {rs[0].get('policy', '')} | {rs[0].get('jcar_mode', '')} | "
+                         + " | ".join(f"{statistics.mean(fnum(r.get(k, 0)) for r in rs):.2f}" for k in keys6) + " |")
+        lines.append("")
+        lines.append("plan_*: tái phân công thực sự giữa hai kế hoạch công bố liên tiếp (cộng dồn theo epoch); final_*: kế hoạch cuối so với "
+                     "phương tiện được gán lúc nhận (số cam kết); search_*: trong tìm kiếm, ở mỗi ứng viên được SA chấp nhận (cộng dồn); "
+                     "vehicle = đổi xe cùng loại, truck_to_drone / drone_to_truck = đổi phương thức. jcar_dead_end: lần gọi JCAR bị huỷ vì cam kết "
+                     "hết chỗ. par_pair_evals / par_pair_insertions: cặp được đánh giá / được chèn trong PAR (mọi lời giải trung gian). "
+                     "exp_*: PAR-S-EXP (lần chèn thử, lần giữ lại, đơn được nhận trong kế hoạch công bố nhờ chèn thử).")
+        lines.append("")
+
     open(os.path.join(out_dir, "report.md"), "w").write("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 1 if bad else 0

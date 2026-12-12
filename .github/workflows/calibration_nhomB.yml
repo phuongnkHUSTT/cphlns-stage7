@@ -1,11 +1,10 @@
-# Chạy tự động khi đẩy mã lên nhánh main/master, hoặc bấm "Run workflow" trong tab Actions.
+# Từ rc6: KHÔNG tự chạy khi đẩy mã nữa. Workflow cphlns-rc6 (rc6.yml) tự chạy kịch bản này nếu repo chưa có lần chạy nào của nó
+# (đang chạy hoặc đã thành công), nên đẩy rc6 lên repo đã chạy rc5 không chạy lại 840 lần. Vẫn chạy tay được: Actions → Run workflow.
 # 1) kiểm thử + hồi quy; 2) hai phần kịch bản calibration_nhomB chạy song song trên hai máy; 3) ghép, sinh báo cáo, nghiệm thu.
 # Kết quả cuối: artifact "calibration-nhomB-final-<số lần chạy>" (results.csv, report.md, lời giải, báo cáo checker, log).
 name: calibration-nhomB
 
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 defaults:

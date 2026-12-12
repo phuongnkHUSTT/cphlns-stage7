@@ -9,6 +9,7 @@
 
 use super::model::{build_dist_matrix, Mode, Profit, RawInput, Request, VehicleType};
 use super::trip::{Ctx, Trip};
+use crate::config::CommitmentPolicy;
 use crate::epoch::RequestClass;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -29,6 +30,15 @@ pub enum Admission {
     NegativePair,
     /// Một nửa của cặp PAR-SP-R "mở khả thi": ít nhất một đơn không có vị trí chèn riêng khả thi, nhưng cặp khả thi và có lãi.
     FeasibilityPair,
+    /// rc6 PAR-S-EXP: đơn lỗ được chèn thử rồi giữ lại vì các lần chèn có lãi sau đó bù được (tổng `P_h` tăng).
+    Exploratory,
+}
+
+impl Admission {
+    /// Đơn được nhận như một nửa của cặp PAR-SP-R (ba loại cặp).
+    pub fn is_pair(self) -> bool {
+        matches!(self, Admission::Pair | Admission::NegativePair | Admission::FeasibilityPair)
+    }
 }
 
 /// Lời giải `S = (E_h, R)` kèm tham số instance.
@@ -56,6 +66,10 @@ pub struct VRPState {
     pub current_time: f64,
     /// Nhãn `Admission` của từng yêu cầu (chỉ có nghĩa với đơn mới đang được phục vụ); bộ đếm REV-3, không ảnh hưởng tìm kiếm.
     pub admission: Vec<Admission>,
+    /// rc6: quyền tái phân công cam kết (`Flexible` = như v1.1); mọi phép liệt kê vị trí và nước đi cục bộ đều kiểm `vehicle_allowed`.
+    pub policy: CommitmentPolicy,
+    /// rc6: phương tiện được gán của từng cam kết, lấy từ kế hoạch công bố cuối epoch nó được nhận; `None` với đơn chưa nhận.
+    pub home: Vec<Option<(VehicleType, usize)>>,
 }
 
 /// Ảnh chụp phần lời giải (không gồm tham số instance), để khôi phục khi một nước đi thất bại.
@@ -107,6 +121,8 @@ impl VRPState {
             class: vec![RequestClass::New; n],
             current_time: -1.0,
             admission: vec![Admission::Single; n],
+            policy: CommitmentPolicy::Flexible,
+            home: vec![None; n],
         }
     }
 
@@ -128,6 +144,8 @@ impl VRPState {
             class,
             current_time,
             admission,
+            policy,
+            home,
         } = src;
         self.truck_num = *truck_num;
         self.drone_num = *drone_num;
@@ -148,6 +166,31 @@ impl VRPState {
         self.unserved.extend(unserved.iter().copied());
         self.class.clone_from(class);
         self.admission.clone_from(admission);
+        self.policy = *policy;
+        self.home.clone_from(home);
+    }
+
+    /// rc6: yêu cầu `req_id` được phép nằm trên xe `(mode, v_idx)` theo chính sách cam kết. Đơn chưa nhận (`home = None`) thì luôn được.
+    #[inline]
+    pub fn vehicle_allowed(&self, req_id: usize, mode: VehicleType, v_idx: usize) -> bool {
+        match (self.policy, self.home[req_id]) {
+            (CommitmentPolicy::Flexible, _) | (_, None) => true,
+            (CommitmentPolicy::ModeFixed, Some((m, _))) => m == mode,
+            (CommitmentPolicy::VehicleFixed, Some(h)) => h == (mode, v_idx),
+        }
+    }
+
+    /// rc6: xe đang phục vụ từng yêu cầu (kể cả phần đã thực thi); `None` nếu không nằm trên chuyến nào.
+    pub fn assignment(&self) -> Vec<Option<(VehicleType, usize)>> {
+        let mut out = vec![None; self.requests.len()];
+        for (v, idx, trips) in self.vehicles() {
+            for t in trips {
+                for &r in &t.stops {
+                    out[r] = Some((v, idx));
+                }
+            }
+        }
+        out
     }
 
     /// Tham số của phương thức `v`.

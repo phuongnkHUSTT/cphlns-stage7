@@ -36,7 +36,10 @@ CHECKER = os.path.join(ROOT, "scripts", "check_solution.py")
 PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "delta": "delta", "epochs": "epochs",
               "max_iterations": "iters", "time_limit": "time",
               # ablation và nhóm B (0/1, riêng jcar_topk là số ứng viên)
-              "sa": "sa", "jcar": "jcar", "jcar_target": "jcar_target", "jcar_topk": "jcar_topk", "jcar_pairs": "jcar_pairs"}
+              "sa": "sa", "jcar": "jcar", "jcar_target": "jcar_target", "jcar_topk": "jcar_topk", "jcar_pairs": "jcar_pairs",
+              # rc6: jcar_mode 1..4 (M1 mandatory-first, M2 không forward check, M3 không quay lui, M4 JCAR gốc);
+              # policy 0/1/2 (fully-flexible, mode-fixed, vehicle-fixed); par_exp = số lần chèn thử của PAR-S-EXP mỗi lần gọi PAR
+              "jcar_mode": "jcar_mode", "policy": "policy", "par_exp": "par_exp"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]
 
