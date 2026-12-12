@@ -1,0 +1,87 @@
+# rc8: PHẦN 1/12 (instance 1) của rc8_stage2, sinh bởi scripts/rc8_stage.py
+# Top-3 calibration ALNS (FI): rho0.2_eta0.2_metaON, rho0.3_eta0.2_metaOFF, rho0.3_eta0.8_metaON; τ_short = 0.2 s, τ_standard = 1.0 s
+name = "rc8_stage2_part1"
+description = "RC8 stage 2: top-3 ALNS configurations under fixed time"
+budget_mode = "fixed_time"
+time_limit = 1.0
+methods = ["alns"]
+seeds = [1, 2, 3, 4, 5]
+keep_solutions = true
+jobs = 1
+output_dir = "results/rc8_stage2_part1"
+schedule = "scenarios/rc8/rc8_stage2_part1_schedule.csv"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "T1_short"
+time_limit = 0.2
+alns_branch = 0
+alns_rho = 0.2
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "T2_short"
+time_limit = 0.2
+alns_branch = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "T3_short"
+time_limit = 0.2
+alns_branch = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "T1_std"
+time_limit = 1.0
+alns_branch = 0
+alns_rho = 0.2
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "T2_std"
+time_limit = 1.0
+alns_branch = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "T3_std"
+time_limit = 1.0
+alns_branch = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/C102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "acdcd6e9a27dcdf3a10c7986dc22414f870f8e4c454b6fab48b7089b59548cfb"

@@ -1,0 +1,37 @@
+{
+ "top3": [
+  {
+   "rank": 1,
+   "config": "rho0.2_eta0.2_metaON",
+   "mean_rpd_fi": 0.9202244138073498,
+   "alns_rho": 0.2,
+   "alns_segment": 100,
+   "alns_eta": 0.2,
+   "alns_delta": 100,
+   "alns_meta": 1
+  },
+  {
+   "rank": 2,
+   "config": "rho0.3_eta0.2_metaOFF",
+   "mean_rpd_fi": 1.0604238233824925,
+   "alns_rho": 0.3,
+   "alns_segment": 100,
+   "alns_eta": 0.2,
+   "alns_delta": 100,
+   "alns_meta": 0
+  },
+  {
+   "rank": 3,
+   "config": "rho0.3_eta0.8_metaON",
+   "mean_rpd_fi": 1.1407672877490573,
+   "alns_rho": 0.3,
+   "alns_segment": 100,
+   "alns_eta": 0.8,
+   "alns_delta": 100,
+   "alns_meta": 1
+  }
+ ],
+ "tau_short": 0.2,
+ "tau_standard": 1.0,
+ "source": "/home/claude/in71/alns-calib-final-1"
+}

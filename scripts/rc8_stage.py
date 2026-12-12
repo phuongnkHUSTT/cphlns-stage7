@@ -34,6 +34,9 @@ KEYS = ("alns_rho", "alns_segment", "alns_eta", "alns_delta", "alns_meta")
 BASE = {"gamma": 0.25, "n_jcar": 27, "n_anc": 8, "k": 4}
 BRANCH = {"M5": 5, "M2": 2, "M4": 4}
 H_SURVEY = (27, 100)
+# Mục 12.5: ngưỡng overrun chính thức, chốt từ pilot-ft-final rc7.1 (0 lần họp vượt 1 ms, max 0,07 ms trên 7 056 lần họp) trước khi
+# xem kết quả RC8: tỉ lệ lần họp o > 1 ms và P99(o) theo (cấu hình, phương pháp); max(o) theo từng lần chạy; phân số của τ.
+OVERRUN = {"rate_1ms_max": 0.01, "p99_frac_max": 0.05, "max_frac_max": 0.25}
 
 
 def instances():
@@ -56,6 +59,7 @@ def write_scenario(name, desc, configs, insts, time_limit, comment):
                  f"time_limit = {time_limit}", 'methods = ["alns"]', "seeds = [1, 2, 3, 4, 5]", "keep_solutions = true", "jobs = 1",
                  f'output_dir = "{out_dir}"', f'schedule = "{sched}"', "", "[params]"]
         lines += [f"{k} = {fmt(v)}" for k, v in BASE.items()]
+        lines += ["", "[overrun]"] + [f"{k} = {v}" for k, v in OVERRUN.items()]
         for c in configs:
             lines += ["", "[[configs]]"] + [f"{k} = {json.dumps(v) if isinstance(v, list) else fmt(v)}" for k, v in c.items()]
         for inst in inst_list:
