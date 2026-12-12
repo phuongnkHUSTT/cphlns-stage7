@@ -48,6 +48,7 @@ sha256 = "..."
 |---|---|---|
 | `pilot_v3_n1000.toml` | 6 pilot V3, Greedy-PAR / Std / Full, N = 1 000 | đã ghim |
 | `pilot_v3_nsweep.toml` | khảo sát N = 500, 1 000, 2 000, 5 000 sau A1 (Std, Full) | đã ghim |
+| `calibration_nhomB.toml` | nhóm B: 7 cấu hình JCAR/SA × 12 instance calibration × 10 seed (840 lần chạy) | đã ghim |
 | `table1_gamma_njcar.toml` | Bảng 1: γ × n_JCAR (Full, 10 seed) | ghim bộ hiệu chỉnh |
 | `table2_nanc_k.toml` | Bảng 2: n_anc × K (Full, 10 seed) | γ, n_JCAR chốt từ Bảng 1; ghim bộ hiệu chỉnh |
 | `table4_methods.toml` | Bảng 4: Greedy-PAR, Std, Full | tham số chốt từ Bảng 1–2; ghim benchmark |

@@ -7,7 +7,8 @@ Ghi vào thư mục đó:
   report.md                  tóm tắt (trạng thái, RPD, kiểm định, thời gian, bộ đếm PAR/JCAR)
   table_instance_means.csv   lợi nhuận trung bình theo seed cho từng (cấu hình, phương pháp, instance)
   table_rpd.csv              MeanRPD theo (cấu hình, phương pháp)
-  table_wilcoxon.csv         kiểm định Wilcoxon ghép cặp giữa các phương pháp
+  table_wilcoxon.csv         kiểm định Wilcoxon ghép cặp giữa các phương pháp (trong từng cấu hình)
+  table_wilcoxon_configs.csv kiểm định Wilcoxon ghép cặp giữa các cấu hình của cùng một phương pháp (mọi cặp cấu hình)
 
 Quy tắc:
   * Nếu có lần chạy không ở trạng thái `ok`, báo cáo ghi rõ "KHÔNG DÙNG ĐỂ CÔNG BỐ", nêu tỉ lệ lỗi, và mọi bảng
@@ -158,6 +159,30 @@ def main(out_dir):
                 wins, ties = sum(d > 0 for d in diffs), sum(d == 0 for d in diffs)
                 w.writerow([c, ma, mb, len(common), wins, ties, len(diffs) - wins - ties, wp, f"{p:.6f}"])
                 lines.append(f"| {c} | {ma} | {mb} | {len(common)} | {wins} / {ties} / {len(diffs) - wins - ties} | {wp:g} | {p:.4f} |")
+    # Wilcoxon giữa các cấu hình của cùng một phương pháp (đánh giá biến thể, ablation). Cấu hình tham chiếu = cấu hình đầu tiên
+    # trong kịch bản; báo cáo so mọi cấu hình với nó, CSV chứa mọi cặp cấu hình.
+    cfg_order = list(dict.fromkeys(r["config"] for r in rows))
+    if len(cfg_order) > 1:
+        ref = cfg_order[0]
+        lines += ["", f"## Kiểm định Wilcoxon giữa các cấu hình (so với `{ref}`, trên trung bình theo seed của mỗi instance)", "",
+                  "| Phương pháp | Cấu hình | n instance | chênh TB (%) | thắng / hoà / thua so với tham chiếu | p hai phía |", "|---|---|---|---|---|---|"]
+        with open(os.path.join(out_dir, "table_wilcoxon_configs.csv"), "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["method", "config_a", "config_b", "n_instances", "mean_rel_diff_pct", "wins_a", "ties", "losses_a", "w_plus", "p_two_sided"])
+            for m in methods:
+                for ca, cb in itertools.combinations(cfg_order, 2):
+                    common = [s for s in instances if (ca, m, s) in means and (cb, m, s) in means]
+                    if not common:
+                        continue
+                    diffs = [means[(cb, m, s)] - means[(ca, m, s)] for s in common]
+                    rel = statistics.mean((means[(cb, m, s)] - means[(ca, m, s)]) / max(1.0, abs(means[(ca, m, s)])) * 100 for s in common)
+                    wp, n, p = wilcoxon_exact(diffs)
+                    wins, ties = sum(d > 0 for d in diffs), sum(d == 0 for d in diffs)
+                    w.writerow([m, ca, cb, len(common), f"{rel:.4f}", wins, ties, len(diffs) - wins - ties, wp, f"{p:.6f}"])
+                    if ca == ref:
+                        lines.append(f"| {m} | {cb} | {len(common)} | {rel:+.3f} | {wins} / {ties} / {len(diffs) - wins - ties} | {p:.4f} |")
+        lines.append("")
+        lines.append("Chênh TB và thắng/hoà/thua tính cho cấu hình ở cột thứ hai so với tham chiếu. Mọi cặp cấu hình: table_wilcoxon_configs.csv.")
     if len(instances) < 10:
         lines += ["", f"Chỉ có {len(instances)} instance: kiểm định chỉ mang tính tham khảo (với 6 instance, p hai phía nhỏ nhất đạt được là 0,031)."]
     lines.append("")
@@ -177,7 +202,9 @@ def main(out_dir):
     lines.append("")
 
     # Bộ đếm PAR-SP-R và JCAR (tổng trên mọi lần chạy ok).
-    keys = ["pair_accepted", "pair_econ_accepted", "pair_feas_accepted", "jcar", "jcar_success", "jcar_accepted", "jcar_new_gain", "jcar_best", "jcar_rollback"]
+    keys = ["pair_accepted", "pair_econ_accepted", "pair_feas_accepted", "jcar", "jcar_success", "jcar_accepted", "jcar_new_gain", "jcar_best", "jcar_rollback",
+            "jcar_target_inserted", "jcar_target_kept", "jcar_target_accepted", "jcar_pair_insertions", "jcar_net_served", "jcar_net_served_accepted",
+            "jcar_profit_gain_accepted", "jcar_seconds"]
     lines += ["## Bộ đếm PAR-SP-R và JCAR (trung bình mỗi lần chạy)", "",
               "| Cấu hình | Phương pháp | " + " | ".join(keys) + " |", "|---|---|" + "---|" * len(keys)]
     for c, m in combos:
@@ -185,6 +212,8 @@ def main(out_dir):
         lines.append(f"| {c} | {m} | " + " | ".join(f"{statistics.mean(fnum(r.get(k, 0)) for r in rs):.2f}" for k in keys) + " |")
     lines.append("")
     lines.append("Cộng hưởng kinh tế (econ): cả hai đơn chèn riêng khả thi nhưng lỗ. Mở khả thi (feas): ít nhất một đơn không có vị trí chèn riêng khả thi.")
+    lines.append("jcar_target_inserted: số lần gọi mà đơn mục tiêu từng được chèn; _kept: JCAR trả lời giải có đơn mục tiêu; _accepted: ứng viên có đơn mục tiêu được SA chấp nhận; "
+                 "jcar_pair_insertions: số lần chèn cặp trong JCAR; jcar_net_served(_accepted): thay đổi ròng số đơn phục vụ; jcar_profit_gain_accepted: tổng thay đổi lợi nhuận của ứng viên JCAR được chấp nhận; jcar_seconds: thời gian trong JCAR.")
 
     open(os.path.join(out_dir, "report.md"), "w").write("\n".join(lines) + "\n")
     print("\n".join(lines))

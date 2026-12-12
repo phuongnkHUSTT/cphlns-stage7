@@ -87,6 +87,12 @@ class Resume(unittest.TestCase):
         self.assertFalse(self.reusable())
     def test_old_row_without_hash(self):
         del self.row["solution_sha256"]; self.assertFalse(self.reusable())
+    def test_deleted_solution_allowed_when_not_kept(self):
+        self.sol.unlink()
+        self.assertTrue(runner.reusable_result(self.row, {"job": "key"}, self.root, keep_solutions=False))
+    def test_modified_solution_rejected_even_when_not_kept(self):
+        self.sol.write_text("{}")
+        self.assertFalse(runner.reusable_result(self.row, {"job": "key"}, self.root, keep_solutions=False))
     def test_wrong_key(self):
         self.row["_key"] = "other"; self.assertFalse(self.reusable())
 

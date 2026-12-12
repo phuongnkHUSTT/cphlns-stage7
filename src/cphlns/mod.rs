@@ -81,6 +81,25 @@ pub struct EpochStats {
     pub jcar_best: usize,
     /// Số lần quay lui (lấy một điểm quay lui khỏi ngăn xếp) bên trong JCAR.
     pub jcar_rollback: usize,
+    // Bộ đếm chi tiết của JCAR (đánh giá nhóm B; chỉ đọc, không đổi lựa chọn).
+    /// Số lần gọi mà đơn mục tiêu `j*` từng được chèn trong vòng chèn xen kẽ.
+    pub jcar_target_inserted: usize,
+    /// Số lần JCAR trả lời giải có phục vụ `j*`.
+    pub jcar_target_kept: usize,
+    /// Số ứng viên JCAR được SA chấp nhận có phục vụ `j*`.
+    pub jcar_target_accepted: usize,
+    /// Số lần chèn cặp trong vòng chèn xen kẽ (kể cả cặp về sau bị quay lui).
+    pub jcar_pair_insertions: usize,
+    /// Tổng thay đổi số đơn được phục vụ của ứng viên JCAR so với lời giải hiện tại (mọi ứng viên hoàn chỉnh).
+    pub jcar_net_served: i64,
+    /// Như trên nhưng chỉ cộng các ứng viên được SA chấp nhận.
+    pub jcar_net_served_accepted: i64,
+    /// Tổng thay đổi lợi nhuận `P_h` của ứng viên JCAR so với lời giải hiện tại (mọi ứng viên hoàn chỉnh).
+    pub jcar_profit_gain: f64,
+    /// Như trên nhưng chỉ cộng các ứng viên được SA chấp nhận.
+    pub jcar_profit_gain_accepted: f64,
+    /// Thời gian thực trong các lần gọi JCAR (giây, không gồm cải thiện cục bộ và đánh giá SA).
+    pub jcar_seconds: f64,
 }
 
 impl EpochStats {
@@ -101,6 +120,15 @@ impl EpochStats {
         self.jcar_new_gain += o.jcar_new_gain;
         self.jcar_best += o.jcar_best;
         self.jcar_rollback += o.jcar_rollback;
+        self.jcar_target_inserted += o.jcar_target_inserted;
+        self.jcar_target_kept += o.jcar_target_kept;
+        self.jcar_target_accepted += o.jcar_target_accepted;
+        self.jcar_pair_insertions += o.jcar_pair_insertions;
+        self.jcar_net_served += o.jcar_net_served;
+        self.jcar_net_served_accepted += o.jcar_net_served_accepted;
+        self.jcar_profit_gain += o.jcar_profit_gain;
+        self.jcar_profit_gain_accepted += o.jcar_profit_gain_accepted;
+        self.jcar_seconds += o.jcar_seconds;
     }
 }
 
@@ -234,10 +262,20 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
         let jcar_ready = method == Method::Full && params.jcar_enabled && n_stall >= params.n_jcar && jcar::applicable(&current);
         // JCAR tự kết thúc bằng PAR; PAR luỹ đẳng nên khối chung bỏ qua bước PAR cho ứng viên của JCAR.
         let mut needs_par = true;
+        let mut jcar_target: Option<usize> = None;
         let has_candidate = if jcar_ready {
             // Dòng 5–10: nhánh JCAR. Thành công hay không, con trỏ và `n_stall` đều được đặt lại.
             stats.jcar_invocations += 1;
-            let result = jcar::jcar(&current, &rel, params, &mut rng, &mut stats.jcar_rollback);
+            let mut trace = jcar::JcarTrace::default();
+            let t0 = Instant::now();
+            let result = jcar::jcar_traced(&current, &rel, params, &mut rng, &mut stats.jcar_rollback, &mut trace);
+            stats.jcar_seconds += t0.elapsed().as_secs_f64();
+            stats.jcar_target_inserted += usize::from(trace.target_inserted);
+            stats.jcar_pair_insertions += trace.pair_insertions;
+            jcar_target = trace.target;
+            if let (Some(s), Some(t)) = (result.as_ref(), trace.target) {
+                stats.jcar_target_kept += usize::from(s.is_served(t));
+            }
             n_stall = 0;
             reset(&mut b_set, &mut d, &mut r, &mut rng);
             match result {
@@ -303,9 +341,16 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             // Bộ đếm JCAR (chỉ đọc `current` và `work`, trước khi hoán đổi).
             if jcar_ready {
                 stats.jcar_best += usize::from(new_best);
+                let served = |st: &VRPState| (0..st.requests.len()).filter(|&i| st.is_served(i)).count() as i64;
+                let net = served(&work) - served(&current);
+                stats.jcar_net_served += net;
+                stats.jcar_profit_gain += delta;
                 if accept {
                     stats.jcar_accepted += 1;
                     stats.jcar_new_gain += usize::from(current.unassigned_new().into_iter().any(|i| work.is_served(i)));
+                    stats.jcar_net_served_accepted += net;
+                    stats.jcar_profit_gain_accepted += delta;
+                    stats.jcar_target_accepted += usize::from(jcar_target.is_some_and(|t| work.is_served(t)));
                 }
             }
             if accept {

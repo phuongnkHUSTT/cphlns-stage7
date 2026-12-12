@@ -159,8 +159,9 @@ def job_id(cfg, inst, method, seed):
     return f"{cfg['label']}__{stem}__{method}__s{seed}"
 
 
-def reusable_result(row, keys, out_dir):
-    """Chỉ dùng lại kết quả thành công với hai artifact nguyên vẹn."""
+def reusable_result(row, keys, out_dir, keep_solutions=True):
+    """Chỉ dùng lại kết quả thành công với hai artifact nguyên vẹn. Kịch bản `keep_solutions = false` xoá lời giải của lần
+    chạy ok, nên khi đó chỉ đòi báo cáo checker nguyên vẹn (lời giải phải vắng mặt hoặc khớp mã băm đã ghi)."""
     jid = row.get("_job")
     if not isinstance(jid, str) or jid not in keys or keys[jid] != row.get("_key"):
         return False
@@ -169,7 +170,9 @@ def reusable_result(row, keys, out_dir):
     try:
         sol = os.path.join(out_dir, "solutions", jid + ".json")
         rep = os.path.join(out_dir, "checks", jid + ".json")
-        if sha256(sol) != row.get("solution_sha256") or sha256(rep) != row.get("report_sha256"):
+        if not row.get("solution_sha256") or sha256(rep) != row.get("report_sha256"):
+            return False
+        if (keep_solutions or os.path.exists(sol)) and sha256(sol) != row.get("solution_sha256"):
             return False
         with open(rep) as f:
             report = json.load(f)
@@ -276,7 +279,7 @@ def main():
             if not isinstance(r, dict):
                 stale += 1
                 continue
-            if reusable_result(r, keys, out_dir):
+            if reusable_result(r, keys, out_dir, sc.get("keep_solutions", True)):
                 done[r["_job"]] = r
             else:
                 stale += 1

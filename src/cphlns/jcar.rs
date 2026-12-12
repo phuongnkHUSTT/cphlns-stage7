@@ -54,7 +54,22 @@ fn best_single_profit(state: &VRPState, i: usize) -> Option<f64> {
 
 /// Trả `Some(lời giải hoàn chỉnh)`, hoặc `None` khi thất bại (vòng này không có ứng viên).
 /// `rollbacks` cộng thêm số lần quay lui (bộ đếm REV-3, chỉ ghi log).
+/// Bộ đếm của một lần gọi JCAR (chỉ đọc, không đổi lựa chọn): đơn mục tiêu, nó có từng được chèn trong vòng chèn xen kẽ không,
+/// và số cặp được chèn (kể cả cặp về sau bị quay lui).
+#[derive(Debug, Clone, Default)]
+pub struct JcarTrace {
+    pub target: Option<usize>,
+    pub target_inserted: bool,
+    pub pair_insertions: usize,
+}
+
+#[cfg(test)]
 pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut Rng, rollbacks: &mut usize) -> Option<VRPState> {
+    jcar_traced(state, rel, params, rng, rollbacks, &mut JcarTrace::default())
+}
+
+/// `jcar` kèm bộ đếm `trace`.
+pub fn jcar_traced(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut Rng, rollbacks: &mut usize, trace: &mut JcarTrace) -> Option<VRPState> {
     // Bước 1 (dòng 1): đơn mục tiêu `j*` = đơn bị chặn có giá trị cao nhất (hoà thì mã nhỏ hơn),
     // không có đơn bị chặn thì đơn có lợi nhuận biên đạt được tốt nhất.
     let (mut blocked, mut best_open): (Vec<usize>, Option<(usize, f64)>) = (Vec::new(), None);
@@ -70,6 +85,7 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
         .copied()
         .max_by(|&a, &b| state.requests[a].value.partial_cmp(&state.requests[b].value).unwrap_or(Ordering::Equal).then_with(|| b.cmp(&a)))
         .or(best_open.map(|(i, _)| i))?;
+    trace.target = Some(target);
 
     // Bước 2 (dòng 2): phá huỷ hỗn hợp quanh `j*`: duyệt láng giềng của `j*` theo `ρ` tăng dần, gỡ yêu cầu điều chỉnh được
     // (cam kết Flexible hoặc đơn mới đã chèn tạm) cho tới khi đủ `max{2, q̂}`; nếu đủ cỡ mà chưa có cam kết thì chỉ nhận thêm cam kết.
@@ -111,6 +127,7 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
     if variant.target_first {
         if let Some(probe) = try_insert_target(&work, target, &veto.0, params) {
             checkpoints.push((std::mem::replace(&mut work, probe), vec![target]));
+            trace.target_inserted = true;
         }
     }
     'outer: loop {
@@ -163,6 +180,7 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
                     if apply(&mut probe, new_req, &pos) && all_commitments_still_placeable(&probe) {
                         probe.admission[new_req] = Admission::Single;
                         checkpoints.push((std::mem::replace(&mut work, probe), vec![new_req]));
+                        trace.target_inserted |= new_req == target;
                         continue;
                     }
                 }
@@ -172,6 +190,7 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
             if variant.target_first {
                 if let Some(probe) = try_insert_target(&work, target, &veto.0, params) {
                     checkpoints.push((std::mem::replace(&mut work, probe), vec![target]));
+                    trace.target_inserted = true;
                     continue;
                 }
             }
@@ -183,7 +202,10 @@ pub fn jcar(state: &VRPState, rel: &Relatedness, params: &AlgoParams, rng: &mut 
                 }
                 let mut probe = work.clone();
                 if cand.apply(&mut probe) && all_commitments_still_placeable(&probe) {
-                    checkpoints.push((std::mem::replace(&mut work, probe), cand.members()));
+                    let members = cand.members();
+                    trace.target_inserted |= members.contains(&target);
+                    trace.pair_insertions += usize::from(members.len() == 2);
+                    checkpoints.push((std::mem::replace(&mut work, probe), members));
                     continue 'outer;
                 }
             }
@@ -228,6 +250,10 @@ fn try_insert_target(work: &VRPState, target: usize, veto: &HashSet<usize>, para
     }
     let value = work.requests[target].value;
     for pos in feasible_positions(work, target) {
+        // A2 (Fixed-Time): mỗi vị trí thử phải đánh giá lại mọi cam kết, nên kiểm hạn chót ở từng vị trí.
+        if crate::deadline::expired("jcar") {
+            return None;
+        }
         if value - pos.delta_cost <= params.eps_profit {
             break;
         }
@@ -517,6 +543,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// B6 + Fixed-Time: hết hạn chót thì `try_insert_target` dừng ngay (trước vòng chèn xen kẽ) và JCAR trả `None`.
+    #[test]
+    fn target_first_respects_the_deadline() {
+        let st = competing_targets_state();
+        let rel = Relatedness::build(&st);
+        let p = AlgoParams { gamma: 1.0, jcar_variant: crate::config::JcarVariant { target_first: true, ..Default::default() }, ..params() };
+        let before = lanes(&st);
+        let _deadline = crate::deadline::start(std::time::Instant::now(), 0.0);
+        let mut trace = JcarTrace::default();
+        assert!(jcar_traced(&st, &rel, &p, &mut Rng::new(1), &mut 0, &mut trace).is_none());
+        assert_eq!(crate::deadline::tripped(), Some("jcar"));
+        assert!(!trace.target_inserted);
+        assert_eq!(lanes(&st), before);
+    }
+
+    /// Bộ đếm: B6 trên ca dựng sẵn ghi nhận đã chèn và giữ được đơn mục tiêu N1; bản gốc thì không.
+    #[test]
+    fn trace_reports_target_insertion() {
+        let st = competing_targets_state();
+        let rel = Relatedness::build(&st);
+        let base = AlgoParams { gamma: 1.0, ..params() };
+        let mut t0 = JcarTrace::default();
+        let r0 = jcar_traced(&st, &rel, &base, &mut Rng::new(1), &mut 0, &mut t0).unwrap();
+        assert_eq!(t0.target, Some(2));
+        assert!(!t0.target_inserted && !r0.is_served(2));
+        let b6 = AlgoParams { jcar_variant: crate::config::JcarVariant { target_first: true, ..Default::default() }, ..base };
+        let mut t1 = JcarTrace::default();
+        let r1 = jcar_traced(&st, &rel, &b6, &mut Rng::new(1), &mut 0, &mut t1).unwrap();
+        assert!(t1.target_inserted && r1.is_served(2));
     }
 
     /// Ablation `jcar_enabled = false`: Full không bao giờ gọi JCAR.
