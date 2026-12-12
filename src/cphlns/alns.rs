@@ -87,12 +87,28 @@ fn scores_in(state: &VRPState, pool: &HashSet<usize>) -> Vec<(usize, f64, f64)> 
     super::destroy::economic_scores(state).into_iter().filter(|s| pool.contains(&s.0)).collect()
 }
 
-/// Sáu toán tử phá huỷ. Gỡ tối đa `target` yêu cầu trong `pool` (đã loại các yêu cầu toán tử trước của meta-destroy gỡ).
-fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: &Relatedness, rng: &mut Rng) -> bool {
-    let mut left: HashSet<usize> = pool.iter().copied().filter(|&i| state.is_served(i)).collect();
+/// Kết quả một lần phá huỷ / sửa chữa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Done,
+    /// Phá huỷ: `detach` thất bại; sửa chữa: còn cam kết không xếp được.
+    Failed,
+    /// Hết hạn chót giữa chừng (lời giải dở dang, bỏ).
+    TimedOut,
+}
+
+/// Các yêu cầu của `pool` còn đang được xếp trong `state` (gỡ được ở bước tiếp theo).
+fn still_served(state: &VRPState, pool: &[usize]) -> Vec<usize> {
+    pool.iter().copied().filter(|&i| state.is_served(i)).collect()
+}
+
+/// Sáu toán tử phá huỷ. Gỡ tối đa `target` yêu cầu trong `pool` còn đang được xếp (meta-destroy: toán tử thứ hai không gỡ lại yêu
+/// cầu toán tử thứ nhất đã gỡ). Phía gọi bảo đảm còn ít nhất một yêu cầu để gỡ. Kiểm hạn chót giữa các lần gỡ.
+fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: &Relatedness, rng: &mut Rng) -> Outcome {
+    let mut left: HashSet<usize> = still_served(state, pool).into_iter().collect();
     let target = target.min(left.len());
     if target == 0 {
-        return false;
+        return Outcome::Done;
     }
     let sorted = |v: &HashSet<usize>| {
         let mut x: Vec<usize> = v.iter().copied().collect();
@@ -103,6 +119,9 @@ fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: 
         // Lợi nhuận thấp nhất / tốn kém nhất: xếp hạng lại sau mỗi lần gỡ (Algorithm 3 của Li), gỡ từng yêu cầu một.
         1 | 3 => {
             for _ in 0..target {
+                if crate::deadline::expired("alns_destroy") {
+                    return Outcome::TimedOut;
+                }
                 let mut s = scores_in(state, &left);
                 if s.is_empty() {
                     break;
@@ -114,11 +133,11 @@ fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: 
                 }
                 let id = s[biased_index(s.len(), P_RANK, rng)].0;
                 if !state.detach(&HashSet::from([id])) {
-                    return false;
+                    return Outcome::Failed;
                 }
                 left.remove(&id);
             }
-            true
+            Outcome::Done
         }
         _ => {
             let mut removed: Vec<usize> = Vec::new();
@@ -145,6 +164,9 @@ fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: 
                     let seed = x.remove(rng.randint(x.len()));
                     removed.push(seed);
                     while removed.len() < target && !x.is_empty() {
+                        if crate::deadline::expired("alns_destroy") {
+                            return Outcome::TimedOut;
+                        }
                         let r = if op == 4 { removed[rng.randint(removed.len())] } else { seed };
                         if op == 4 {
                             x.sort_by(|&a, &b| rel.rho(r, a).partial_cmp(&rel.rho(r, b)).unwrap_or(Ordering::Equal).then(a.cmp(&b)));
@@ -158,7 +180,11 @@ fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: 
                     }
                 }
             }
-            state.detach(&removed.into_iter().collect())
+            if state.detach(&removed.into_iter().collect()) {
+                Outcome::Done
+            } else {
+                Outcome::Failed
+            }
         }
     }
 }
@@ -168,10 +194,10 @@ fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: 
 /// kết thì đơn mới đủ điều kiện. Đơn mới đủ điều kiện: ITSR1 = có vị trí khả thi; ITSR2 = điểm tốt nhất vượt `ε_P`. Tham lam chọn
 /// điểm cao nhất; regret-2 chọn chênh lệch lớn nhất giữa điểm tốt nhất trên xe tốt nhất và trên xe tốt nhì (chỉ còn một xe: vô cùng,
 /// hoà thì điểm cao hơn). Hoà sau cùng thì mã nhỏ. Trả `false` khi còn cam kết không xếp được (ứng viên không khả thi) hoặc hết giờ.
-fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64) -> bool {
+fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64) -> Outcome {
     loop {
         if crate::deadline::expired("alns_repair") {
-            return false;
+            return Outcome::TimedOut;
         }
         let com = state.unassigned_committed();
         let new = state.unassigned_new();
@@ -179,10 +205,14 @@ fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64) -> bool {
         let mut best: Option<(f64, f64, usize, crate::insertion::Position)> = None;
         let candidates = com.iter().map(|&i| (i, true)).chain(new.iter().filter(|_| use_new).map(|&i| (i, false)));
         for (i, is_com) in candidates {
+            // Kiểm hạn chót giữa các lần đánh giá ứng viên (mỗi lần liệt kê mọi vị trí của một yêu cầu).
+            if crate::deadline::expired("alns_repair") {
+                return Outcome::TimedOut;
+            }
             let positions = feasible_positions(state, i);
             let Some(first) = positions.first() else {
                 if is_com {
-                    return false;
+                    return Outcome::Failed;
                 }
                 continue;
             };
@@ -217,10 +247,10 @@ fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64) -> bool {
             }
         }
         let Some((_, _, id, pos)) = best else {
-            return state.is_complete();
+            return if state.is_complete() { Outcome::Done } else { Outcome::Failed };
         };
         if !apply(state, id, &pos) {
-            return false;
+            return Outcome::Failed;
         }
         if state.class[id] == RequestClass::New {
             state.admission[id] = Admission::Single;
@@ -244,7 +274,9 @@ fn selective_local_search(state: &mut VRPState, eps: f64) {
             break;
         }
     }
-    let _ = repair(state, false, Policies { rrp1: false, ripp1: false, itsr1: false }, eps);
+    if repair(state, false, Policies { rrp1: false, ripp1: false, itsr1: false }, eps) == Outcome::TimedOut {
+        return;
+    }
     localsearch::local_improve(state, LOCAL_SEARCH_PASSES);
 }
 
@@ -262,6 +294,7 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
     let _ = par::take_counters();
     let mut current = state.clone();
     par::par(&mut current, &rel, params);
+    stats.init_seconds = started.elapsed().as_secs_f64();
     let mut best = current.clone();
     stats.q_size = current.removable_requests().len();
     let theta0 = AlgoParams::initial_temperature(best.incremental_profit(cont_cost));
@@ -305,6 +338,11 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                 current_profit = best_profit;
             }
             p2 = crate::config::budget_progress(stats.iterations, params.max_iterations, started.elapsed().as_secs_f64(), params.epoch_time_limit);
+            stats.alns_segments += 1;
+            // rc7.1 (A2): hết giờ sau tìm kiếm cục bộ chọn lọc thì không bắt đầu vòng mới.
+            if crate::deadline::expired("alns_segment") {
+                break;
+            }
         }
         stats.iterations += 1;
 
@@ -317,45 +355,78 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         // Phá huỷ (một toán tử, hoặc hai khi meta-destroy) rồi sửa chữa. RRP2 rỗng (không đơn mới nào đang được xếp) thì chuyển sang
         // RRP1 và ghi bộ đếm; cả hai rỗng (không còn gì gỡ được) thì dừng epoch, như điều kiện `q̂(S) = 0` của CP-HLNS.
         let mut pool = removable_pool(&current, pol.rrp1);
+        let mut rrp1 = pol.rrp1;
         if pool.is_empty() && !pol.rrp1 {
             pool = removable_pool(&current, true);
             stats.alns_rrp_fallback += 1;
+            rrp1 = true;
         }
         if pool.is_empty() {
             stats.iterations -= 1;
             stop_reason = Some(StopReason::NoDestroy);
             break;
         }
+        stats.search_iterations += 1;
+        stats.alns_rrp1_effective += usize::from(rrp1);
         let mut has_candidate = false;
         let mut ops: Vec<usize> = Vec::new();
-        let rop;
+        let mut rop = None;
         {
             let target = ((a.rho * pool.len() as f64).ceil() as usize).max(1);
-            let meta = no_improve >= a.meta_delta;
+            let meta = a.meta_enabled && no_improve >= a.meta_delta;
             stats.alns_meta_destroy += usize::from(meta);
+            stats.nb_removable += pool.len();
             work.reuse_from(&current);
-            let mut ok = true;
-            for _ in 0..(1 + usize::from(meta)) {
+            // rc7.1 (A1): meta-destroy chỉ gọi toán tử thứ hai khi còn yêu cầu để gỡ; toán tử thứ nhất gỡ hết thì sang sửa chữa.
+            let mut outcome = Outcome::Done;
+            for k in 0..(1 + usize::from(meta)) {
+                if k == 1 && still_served(&work, &pool).is_empty() {
+                    break;
+                }
                 let op = roulette(&wd, &mut rng);
                 ops.push(op);
                 cd[op] += 1;
                 stats.alns_destroy_calls[op] += 1;
-                ok &= destroy(op, &mut work, &pool, target, &rel, &mut rng);
+                stats.destroy_attempts += 1;
+                stats.alns_meta_two_ops += usize::from(k == 1);
+                outcome = destroy(op, &mut work, &pool, target, &rel, &mut rng);
+                if outcome != Outcome::Done {
+                    break;
+                }
             }
-            rop = roulette(&wr, &mut rng);
-            cr[rop] += 1;
-            stats.alns_repair_calls[rop] += 1;
-            if ok {
-                if repair(&mut work, rop == 1, pol, eps) {
-                    localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
-                    if work.validate_commitment_policy() {
-                        has_candidate = true;
-                    } else {
-                        debug_assert!(false, "ALNS: ứng viên vi phạm chính sách cam kết");
-                        stats.policy_violations += 1;
+            match outcome {
+                Outcome::Failed => stats.destroy_failures += 1,
+                Outcome::TimedOut => stats.destroy_timeout += 1,
+                Outcome::Done => {
+                    let (all, c, n) = super::removed_counts(&current, &work);
+                    stats.nb_removed += all;
+                    stats.nb_removed_commit += c;
+                    stats.nb_removed_new += n;
+                    let r = roulette(&wr, &mut rng);
+                    rop = Some(r);
+                    cr[r] += 1;
+                    stats.alns_repair_calls[r] += 1;
+                    stats.repair_attempts += 1;
+                    match repair(&mut work, r == 1, pol, eps) {
+                        Outcome::Done => {
+                            if crate::deadline::expired("candidate") {
+                                stats.candidate_timeout += 1;
+                            } else {
+                                localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
+                                if work.validate_commitment_policy() {
+                                    has_candidate = true;
+                                } else {
+                                    debug_assert!(false, "ALNS: ứng viên vi phạm chính sách cam kết");
+                                    stats.policy_violations += 1;
+                                }
+                            }
+                        }
+                        Outcome::Failed => {
+                            stats.repair_infeasible += 1;
+                            stats.alns_infeasible += 1;
+                        }
+                        Outcome::TimedOut => stats.repair_timeout += 1,
                     }
-                } else {
-                    stats.alns_infeasible += 1;
                 }
             }
         }
@@ -394,8 +465,12 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
             for &op in &ops {
                 sd[op] += score;
             }
-            sr[rop] += score;
+            if let Some(r) = rop {
+                sr[r] += score;
+            }
+            stats.new_best_candidates += usize::from(new_best);
             if accept {
+                stats.accepted_candidates += 1;
                 std::mem::swap(&mut current, &mut work);
                 current_profit = cand_profit;
             }
@@ -487,12 +562,12 @@ mod tests {
                         }
                         let before: Vec<bool> = (0..4).map(|i| st.is_served(i)).collect();
                         if !pool.is_empty() {
-                            assert!(destroy(op, &mut st, &pool, 2, &rel, &mut rng));
+                            assert_eq!(destroy(op, &mut st, &pool, 2, &rel, &mut rng), Outcome::Done);
                         }
                         if !pol.rrp1 {
                             assert_eq!((0..4).map(|i| st.is_served(i)).collect::<Vec<_>>(), before, "RRP2 gỡ cam kết");
                         }
-                        assert!(repair(&mut st, regret, pol, 1e-9), "{:?} op {} regret {}", pol, op, regret);
+                        assert_eq!(repair(&mut st, regret, pol, 1e-9), Outcome::Done, "{:?} op {} regret {}", pol, op, regret);
                         assert!(st.is_complete() && st.has_unique_assignments() && st.validate_global());
                         if !pol.itsr1 {
                             assert!(!st.is_served(6) && !st.is_served(7), "ITSR2 xếp đơn lỗ ({:?})", pol);
@@ -514,7 +589,79 @@ mod tests {
         assert!(st.detach(&HashSet::from([0])));
         for ripp1 in [true, false] {
             let mut s = st.clone();
-            assert!(!repair(&mut s, false, Policies { rrp1: true, ripp1, itsr1: false }, 1e-9));
+            assert_eq!(repair(&mut s, false, Policies { rrp1: true, ripp1, itsr1: false }, 1e-9), Outcome::Failed);
+        }
+    }
+
+    /// rc7.1 (A1): chỉ một yêu cầu gỡ được, meta-destroy bật ở mọi vòng: toán tử thứ nhất gỡ hết, toán tử thứ hai bị bỏ qua (không
+    /// đếm), sửa chữa vẫn chạy và sinh ứng viên; không có phá huỷ thất bại.
+    #[test]
+    fn meta_destroy_skips_the_second_operator_when_nothing_is_left() {
+        let mut st = state();
+        // chỉ giữ cam kết 0 gỡ được: các cam kết khác thành Locked
+        for i in 1..4 {
+            st.class[i] = RequestClass::Locked;
+        }
+        st.unserved.clear();
+        for i in 4..8 {
+            st.class[i] = RequestClass::Rejected;
+        }
+        assert_eq!(st.removable_requests(), vec![0]);
+        let p = AlgoParams { alns: crate::config::AlnsParams { meta_delta: 0, ..params(30).alns }, ..params(30) };
+        let (a, sa) = solve_epoch_alns(&st, &p, 2);
+        assert!(sa.alns_meta_destroy > 0);
+        assert_eq!(sa.alns_meta_two_ops, 0);
+        assert_eq!(sa.destroy_failures, 0);
+        assert_eq!(sa.destroy_attempts, sa.search_iterations);
+        assert!(sa.feasible_candidates() > 0);
+        assert!(a.is_complete() && a.validate_global());
+    }
+
+    /// rc7.1 (A1): meta-destroy với hai toán tử không gỡ trùng yêu cầu; tổng số gỡ bằng tổng hai lần.
+    #[test]
+    fn two_destroy_operators_never_remove_the_same_request() {
+        let base = state();
+        let rel = Relatedness::build(&base);
+        let pool = removable_pool(&base, true);
+        for seed in 0..5 {
+            let mut st = base.clone();
+            let mut rng = Rng::new(seed);
+            assert_eq!(destroy(0, &mut st, &pool, 2, &rel, &mut rng), Outcome::Done);
+            let first: HashSet<usize> = pool.iter().copied().filter(|&i| !st.is_served(i)).collect();
+            assert_eq!(destroy(4, &mut st, &pool, 2, &rel, &mut rng), Outcome::Done);
+            let both: HashSet<usize> = pool.iter().copied().filter(|&i| !st.is_served(i)).collect();
+            assert_eq!(first.len(), 2);
+            assert_eq!(both.len(), 4, "toán tử thứ hai phải gỡ 2 yêu cầu khác");
+        }
+    }
+
+    /// rc7.1 (A2): hết hạn chót thì phá huỷ và sửa chữa dừng với `TimedOut`.
+    #[test]
+    fn destroy_and_repair_stop_at_the_deadline() {
+        let base = state();
+        let rel = Relatedness::build(&base);
+        let pool = removable_pool(&base, true);
+        let _g = crate::deadline::start(std::time::Instant::now(), 0.0);
+        let mut st = base.clone();
+        assert_eq!(destroy(1, &mut st, &pool, 2, &rel, &mut Rng::new(1)), Outcome::TimedOut);
+        let mut st = base.clone();
+        assert_eq!(repair(&mut st, false, Policies { rrp1: true, ripp1: true, itsr1: true }, 1e-9), Outcome::TimedOut);
+    }
+
+    /// rc7.1 (A3): các bộ đếm khớp nhau: mọi vòng đều được giải thích.
+    #[test]
+    fn counters_account_for_every_iteration() {
+        for (meta, seed) in [(true, 1), (false, 2), (true, 3)] {
+            let p = AlgoParams { alns: crate::config::AlnsParams { meta_enabled: meta, ..params(90).alns }, ..params(90) };
+            let (_, s) = solve_epoch_alns(&state(), &p, seed);
+            assert_eq!(s.iterations, s.search_iterations);
+            assert_eq!(s.destroy_attempts, s.search_iterations + s.alns_meta_two_ops);
+            assert_eq!(s.repair_attempts, s.search_iterations - s.destroy_failures - s.destroy_timeout);
+            assert_eq!(s.repair_attempts, s.candidates + s.repair_infeasible + s.repair_timeout + s.candidate_timeout + s.policy_violations);
+            assert!(s.nb_removed <= s.nb_removable && s.nb_removed == s.nb_removed_commit + s.nb_removed_new);
+            if !meta {
+                assert_eq!(s.alns_meta_destroy, 0);
+            }
         }
     }
 

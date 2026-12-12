@@ -138,6 +138,35 @@ pub struct EpochStats {
     pub alns_code1: [usize; 3],
     /// Số vòng RRP2 rỗng (không có đơn mới đang được xếp) nên chuyển sang RRP1.
     pub alns_rrp_fallback: usize,
+    // rc7.1 (A3, A5, A6, A7, B3): bộ đếm chung cho CP-HLNS (nhánh chuẩn) và ALNS; chỉ đọc, không đổi lựa chọn.
+    /// Số vòng thực sự bắt đầu một lần tìm kiếm (gọi phá huỷ, hoặc gọi JCAR); khác `iterations` ở vòng kiểm tra rỗng cuối epoch.
+    pub search_iterations: usize,
+    /// Số lần gọi phá huỷ / phá huỷ thất bại / hết giờ trong phá huỷ.
+    pub destroy_attempts: usize,
+    pub destroy_failures: usize,
+    pub destroy_timeout: usize,
+    /// Số lần gọi sửa chữa / sửa chữa không phủ đủ cam kết / hết giờ trong sửa chữa (không tính là không khả thi).
+    pub repair_attempts: usize,
+    pub repair_infeasible: usize,
+    pub repair_timeout: usize,
+    /// Ứng viên hoàn chỉnh nhưng bị bỏ vì đã hết ngân sách trước bước hoàn thiện (fixed-time).
+    pub candidate_timeout: usize,
+    /// Ứng viên được SA chấp nhận / tạo `S^best` mới.
+    pub accepted_candidates: usize,
+    pub new_best_candidates: usize,
+    /// Kích thước lân cận: tổng số yêu cầu gỡ được lúc phá huỷ, tổng số thực bị gỡ, trong đó cam kết / đơn mới.
+    pub nb_removable: usize,
+    pub nb_removed: usize,
+    pub nb_removed_commit: usize,
+    pub nb_removed_new: usize,
+    /// ALNS: số vòng meta-destroy thực sự dùng hai toán tử (toán tử thứ hai còn yêu cầu để gỡ).
+    pub alns_meta_two_ops: usize,
+    /// ALNS: số vòng thực sự dùng RRP1 (kể cả chuyển từ RRP2 rỗng).
+    pub alns_rrp1_effective: usize,
+    /// ALNS: số phân đoạn hoàn thành.
+    pub alns_segments: usize,
+    /// Thời gian khởi tạo của lần họp (độ tương đồng + PAR khởi tạo), giây.
+    pub init_seconds: f64,
 }
 
 /// rc7: bộ đếm cơ chế JCAR của một nhóm ứng viên (có / không giữ đơn mục tiêu).
@@ -172,6 +201,19 @@ impl JcarMech {
     }
 }
 
+/// rc7.1: các yêu cầu bị gỡ khi đi từ `before` tới lời giải dở dang `after`: `(tổng, cam kết, đơn mới)`.
+pub fn removed_counts(before: &VRPState, after: &VRPState) -> (usize, usize, usize) {
+    let (mut c, mut n) = (0, 0);
+    for &r in after.unserved.iter().filter(|r| !before.unserved.contains(r)) {
+        if after.class[r] == crate::epoch::RequestClass::Flexible {
+            c += 1;
+        } else {
+            n += 1;
+        }
+    }
+    (c + n, c, n)
+}
+
 /// rc6: số cam kết Flexible của `after` nằm trên xe khác so với `before`: `(đổi xe cùng loại, xe tải → drone, drone → xe tải)`.
 /// Chỉ xét cam kết có mặt trên lộ trình ở cả hai lời giải.
 pub fn reassignments(before: &[Option<(crate::common::VehicleType, usize)>], after: &VRPState) -> (usize, usize, usize) {
@@ -193,6 +235,12 @@ pub fn reassignments(before: &[Option<(crate::common::VehicleType, usize)>], aft
 }
 
 impl EpochStats {
+    /// Số ứng viên hoàn chỉnh, khả thi (tên trong bảng kết quả: `feasible_candidates`).
+    #[cfg(test)]
+    pub fn feasible_candidates(&self) -> usize {
+        self.candidates
+    }
+
     /// rc6: chuyển bộ đếm luồng của PAR vào thống kê của lần họp.
     fn take_par_counters(&mut self) {
         let c = par::take_counters();
@@ -254,6 +302,24 @@ impl EpochStats {
             self.alns_code1[k] += o.alns_code1[k];
         }
         self.alns_rrp_fallback += o.alns_rrp_fallback;
+        self.search_iterations += o.search_iterations;
+        self.destroy_attempts += o.destroy_attempts;
+        self.destroy_failures += o.destroy_failures;
+        self.destroy_timeout += o.destroy_timeout;
+        self.repair_attempts += o.repair_attempts;
+        self.repair_infeasible += o.repair_infeasible;
+        self.repair_timeout += o.repair_timeout;
+        self.candidate_timeout += o.candidate_timeout;
+        self.accepted_candidates += o.accepted_candidates;
+        self.new_best_candidates += o.new_best_candidates;
+        self.nb_removable += o.nb_removable;
+        self.nb_removed += o.nb_removed;
+        self.nb_removed_commit += o.nb_removed_commit;
+        self.nb_removed_new += o.nb_removed_new;
+        self.alns_meta_two_ops += o.alns_meta_two_ops;
+        self.alns_rrp1_effective += o.alns_rrp1_effective;
+        self.alns_segments += o.alns_segments;
+        self.init_seconds += o.init_seconds;
     }
 }
 
@@ -355,6 +421,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
     // rc6: bộ đếm của PAR (cặp, PAR-S-EXP) tính riêng cho lần họp này.
     let _ = par::take_counters();
     par::par(&mut current, &rel, params);
+    stats.init_seconds = started.elapsed().as_secs_f64();
     if method == Method::GreedyParLs {
         localsearch::local_improve(&mut current, LOCAL_SEARCH_PASSES);
     }
@@ -401,6 +468,7 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
         let has_candidate = if jcar_ready {
             // Dòng 5–10: nhánh JCAR. Thành công hay không, con trỏ và `n_stall` đều được đặt lại.
             stats.jcar_invocations += 1;
+            stats.search_iterations += 1;
             let mut trace = jcar::JcarTrace::default();
             let t0 = Instant::now();
             let result = jcar::jcar_traced(&current, &rel, params, &mut rng, &mut stats.jcar_rollback, &mut trace);
@@ -435,19 +503,47 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
                 reset(&mut b_set, &mut d, &mut r, &mut rng);
             }
             // Dòng 16: `S' ← R_r(D_d(S))`. Phá huỷ thất bại hoặc sửa chữa không phủ đủ cam kết thì không có ứng viên.
+            stats.search_iterations += 1;
+            stats.destroy_attempts += 1;
+            stats.nb_removable += current.removable_requests().len();
             work.reuse_from(&current);
             let destroyed = match d {
                 1 => destroy::d1_random_removal(&mut work, &mut rng, target),
                 2 => destroy::d2_guided_removal(&mut work, &mut rng, &rel, target),
                 _ => destroy::d3_operation_removal(&mut work, &mut rng, target),
             };
-            let rule = [RepairRule::Cheapest, RepairRule::Regret2, RepairRule::MinAlternative][r - 1];
-            destroyed && repair::repair(&mut work, &mut rng, rule) == RepairOutcome::Complete
+            if destroyed {
+                let (all, c, n) = removed_counts(&current, &work);
+                stats.nb_removed += all;
+                stats.nb_removed_commit += c;
+                stats.nb_removed_new += n;
+                let rule = [RepairRule::Cheapest, RepairRule::Regret2, RepairRule::MinAlternative][r - 1];
+                stats.repair_attempts += 1;
+                match repair::repair(&mut work, &mut rng, rule) {
+                    RepairOutcome::Complete => true,
+                    RepairOutcome::Failed => {
+                        stats.repair_infeasible += 1;
+                        false
+                    }
+                    RepairOutcome::TimedOut => {
+                        stats.repair_timeout += 1;
+                        false
+                    }
+                }
+            } else {
+                stats.destroy_failures += 1;
+                false
+            }
         };
 
         // Khối chung cho cả hai nhánh (dòng 7–8 và 17–21): PAR, cải thiện cục bộ, chấp nhận SA, cập nhật `S^best`.
         let mut new_best = false;
         let mut has_candidate = has_candidate;
+        // rc7.1 (A2): hết ngân sách trước bước hoàn thiện thì bỏ ứng viên, không bắt đầu công đoạn mới (chỉ xảy ra ở fixed-time).
+        if has_candidate && crate::deadline::expired("candidate") {
+            stats.candidate_timeout += 1;
+            has_candidate = false;
+        }
         if has_candidate {
             if needs_par {
                 par::par(&mut work, &rel, params);
@@ -516,7 +612,9 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
                     stats.jcar_target_accepted += usize::from(jcar_target.is_some_and(|t| work.is_served(t)));
                 }
             }
+            stats.new_best_candidates += usize::from(new_best);
             if accept {
+                stats.accepted_candidates += 1;
                 // rc6: tái phân công trong tìm kiếm, so với lời giải hiện tại ngay trước khi chấp nhận.
                 let (veh, t2d, d2t) = reassignments(&current_assign, &work);
                 stats.search_reassign_vehicle += veh;
@@ -613,6 +711,21 @@ mod tests {
         let (a, _) = solve_epoch(&instance(6, 2), &p, Method::Standard, 7);
         let (b, _) = solve_epoch(&instance(6, 2), &p, Method::Standard, 7);
         assert!((a.profit().net() - b.profit().net()).abs() < 1e-9);
+    }
+
+    /// rc7.1 (A3, A7): bộ đếm của CP-HLNS khớp nhau; `search_iterations` chỉ khác `iterations` ở vòng kiểm tra rỗng cuối epoch.
+    #[test]
+    fn counters_account_for_every_iteration() {
+        for method in [Method::Standard, Method::Full] {
+            let p = AlgoParams { max_iterations: 300, epoch_time_limit: f64::INFINITY, n_jcar: 5, ..Default::default() };
+            let (_, s) = solve_epoch(&instance(10, 2), &p, method, 11);
+            assert_eq!(s.search_iterations, s.jcar_invocations + s.destroy_attempts);
+            assert!(s.iterations - s.search_iterations <= 1);
+            assert_eq!(s.repair_attempts, s.destroy_attempts - s.destroy_failures);
+            assert_eq!(s.candidates, s.jcar_success + s.repair_attempts - s.repair_infeasible - s.repair_timeout - s.candidate_timeout - s.policy_violations);
+            assert!(s.nb_removed <= s.nb_removable && s.nb_removed == s.nb_removed_commit + s.nb_removed_new);
+            assert!(s.accepted_candidates <= s.candidates && s.new_best_candidates <= s.candidates);
+        }
     }
 
     #[test]

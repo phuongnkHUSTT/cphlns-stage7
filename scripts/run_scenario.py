@@ -41,7 +41,9 @@ PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "d
               # policy 0/1/2 (fully-flexible, mode-fixed, vehicle-fixed); par_exp = số lần chèn thử của PAR-S-EXP mỗi lần gọi PAR
               "jcar_mode": "jcar_mode", "policy": "policy", "par_exp": "par_exp",
               # rc7: jcar_mode 5 = M5 Equal-priority; tham số ALNS-DAOB-inspired (method = "alns")
-              "alns_rho": "arho", "alns_segment": "aseg", "alns_eta": "aeta", "alns_delta": "adelta"}
+              "alns_rho": "arho", "alns_segment": "aseg", "alns_eta": "aeta", "alns_delta": "adelta",
+              # rc7.1: bật/tắt meta-destroy của ALNS (0/1)
+              "alns_meta": "ameta"}
 POLICY_LABELS = {0: "fully_flexible", 1: "mode_fixed", 2: "vehicle_fixed"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]

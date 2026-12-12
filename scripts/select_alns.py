@@ -17,7 +17,7 @@ import sys
 from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEYS = ("alns_rho", "alns_segment", "alns_eta", "alns_delta")
+KEYS = ("alns_rho", "alns_segment", "alns_eta", "alns_delta", "alns_meta")
 
 
 def main(res_dir, out_dir, parts=4):
@@ -39,6 +39,9 @@ def main(res_dir, out_dir, parts=4):
     for c in order:
         lines.append(f"| {c}{' **(chọn)**' if c == chosen else ''} | " + " | ".join(params[c].get(k, "") for k in KEYS)
                      + f" | {statistics.mean(mean[(c, i)] for i in insts):.1f} | {rpd[c]:.4f} |")
+    top3 = sorted(order, key=lambda c: (round(rpd[c], 9), order.index(c)))[:3]
+    lines += ["", "Ba cấu hình tốt nhất (kiểm tra thêm theo fixed-time trên calibration trước khi đóng băng): " + ", ".join(top3)]
+    open(os.path.join(out_dir, "top3.txt"), "w").write("\n".join(top3) + "\n")
     open(os.path.join(out_dir, "selection.md"), "w").write("\n".join(lines) + "\n")
     print("\n".join(lines))
 

@@ -1,0 +1,39 @@
+# rc7.1: chạy lại 72 lần xác nhận ALNS-DAOB và Full CP-HLNS (12 calibration × 3 seed, N = 1 000). Chỉ chạy tay: Actions → rc71_validation → Run workflow.
+name: rc71_validation
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy
+        run: python3 scripts/run_scenario.py scenarios/trial_rc7_alns_vs_full.toml 2>&1 | tee run.log
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/trial_rc7_alns_vs_full | tee results/trial_rc7_alns_vs_full/report.log || true
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/trial_rc7_alns_vs_full.toml results/trial_rc7_alns_vs_full | tee results/trial_rc7_alns_vs_full/verify.log
+      - name: Bảng so sánh
+        run: |
+          python3 scripts/decision_table.py results/trial_rc7_alns_vs_full/bang_so_sanh.md "Xác nhận - Full CP-HLNS và ALNS-DAOB (tham số mặc định của Li), N = 1 000" scenarios/trial_rc7_alns_vs_full.toml=results/trial_rc7_alns_vs_full
+      - name: Gom log
+        if: always()
+        run: |
+          cp run.log results/trial_rc7_alns_vs_full/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo) > results/trial_rc7_alns_vs_full/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-72-${{ github.run_number }}
+          path: results/trial_rc7_alns_vs_full/
+          retention-days: 90

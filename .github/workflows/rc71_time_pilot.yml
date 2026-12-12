@@ -1,0 +1,72 @@
+# rc7.1: pilot ngân sách fixed-time, 144 lần (6 pilot × 2 phương pháp × 4 mức τ × 3 seed); mỗi máy chạy một instance, mọi phương pháp và mọi τ tuần tự, một tiến trình. Chỉ chạy tay: Actions → rc71_time_pilot → Run workflow.
+name: rc71_time_pilot
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/pilot_fixed_time_part${{ matrix.part }}.toml --jobs 1 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/pilot_fixed_time_part${{ matrix.part }}.toml results/pilot_fixed_time_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: |
+          cp run_part${{ matrix.part }}.log results/pilot_fixed_time_part${{ matrix.part }}/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo) > results/pilot_fixed_time_part${{ matrix.part }}/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-ft-part${{ matrix.part }}
+          path: results/pilot_fixed_time_part${{ matrix.part }}/
+          retention-days: 90
+
+  merge:
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pilot-ft-part*
+          path: parts
+      - name: Ghép các phần
+        run: python3 scripts/merge_results.py scenarios/pilot_fixed_time.toml results/pilot_fixed_time parts/pilot-ft-part1 parts/pilot-ft-part2 parts/pilot-ft-part3 parts/pilot-ft-part4 parts/pilot-ft-part5 parts/pilot-ft-part6 
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/pilot_fixed_time | tee results/pilot_fixed_time/report.log || true
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/pilot_fixed_time.toml results/pilot_fixed_time | tee results/pilot_fixed_time/verify.log
+      - name: Tổng hợp
+        run: python3 scripts/budget_pilot.py results/pilot_fixed_time results/pilot_fixed_time/chon_ngan_sach.md | tee results/pilot_fixed_time/budget.log
+      - name: Gom log
+        if: always()
+        run: |
+          for d in parts/*; do cp $d/run_part*.log results/pilot_fixed_time/ 2>/dev/null || true; done
+          for k in $(seq 1 6); do cp parts/pilot-ft-part$k/may.txt results/pilot_fixed_time/may_part$k.txt 2>/dev/null || true; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-ft-final-${{ github.run_number }}
+          path: results/pilot_fixed_time/
+          retention-days: 90

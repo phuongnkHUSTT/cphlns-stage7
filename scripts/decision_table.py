@@ -1,39 +1,78 @@
 #!/usr/bin/env python3
-"""rc7: bảng quyết định trước khi mở tập test (chỉ calibration).
+"""rc7.1 (B2): bảng quyết định từ các kết quả ĐÃ NGHIỆM THU, đối chiếu với toàn bộ thiết kế thí nghiệm.
 
-Dùng:  python3 scripts/decision_table.py <tệp_ra.md> <tiêu_đề> <results.csv hoặc thư mục> [...]
+Dùng:  python3 scripts/decision_table.py <tệp_ra.md> <tiêu_đề> <kịch_bản.toml>=<results.csv | thư_mục_kết_quả> [...]
 
-Mỗi lần chạy được gán nhãn phương pháp: Greedy-PAR, CP-HLNS-Std (method std, hoặc cấu hình khong_JCAR), CP-HLNS-Full (M4),
-CP-HLNS-M5 (jcar_mode = 5), ALNS-DAOB. Với mỗi (phương pháp, instance) lấy trung bình trên các seed CHUNG của mọi phương pháp ở
-instance đó. Cột: lợi nhuận TB, MeanRPD (%) (tham chiếu = tốt nhất trong bảng), số đơn nhận, tỉ lệ vòng lặp sinh được ứng viên khả
-thi (%) (không áp dụng cho Greedy-PAR), số vòng lặp mỗi lần chạy, thời gian (s). Kiểm định Wilcoxon ghép cặp theo instance của mọi
-phương pháp so với CP-HLNS-Full (M4) và so với ALNS-DAOB, kèm p hiệu chỉnh Holm trong từng nhóm so sánh.
+Mỗi nguồn kết quả đi kèm kịch bản của nó. Với mỗi nguồn: mọi lần chạy của kịch bản (cấu hình × instance × phương pháp × seed) phải
+có đúng một dòng, trạng thái `ok` (dòng tham chiếu CSV không có cột trạng thái thì phải có `profit`), checker đạt (`check_errors`
+bằng 0 nếu có cột này); thiếu, thừa, trùng là lỗi và không sinh bảng. Chỉ các cấu hình gán được nhãn phương pháp mới vào bảng
+(Greedy-PAR, CP-HLNS-Std, CP-HLNS-Full (M4), CP-HLNS-M5, ALNS-DAOB, và các nhãn ALNS-* của rc8); nhãn kèm ngân sách
+([N=…] hoặc [τ=… s]) nên các ngân sách khác nhau không bao giờ bị gộp. Mọi phương pháp cùng ngân sách phải có cùng tập instance và
+cùng tập seed ở mỗi instance, nếu không thì báo lỗi.
+
+Bảng: lợi nhuận TB, MeanRPD (%) (tham chiếu = tốt nhất cùng ngân sách), đơn nhận, tỉ lệ vòng tìm kiếm sinh ứng viên khả thi (%),
+số vòng tìm kiếm mỗi lần chạy, thời gian (s). Wilcoxon ghép cặp trên trung bình theo seed của từng instance, so với
+CP-HLNS-Full (M4) và với ALNS-DAOB của cùng ngân sách; p hiệu chỉnh Holm trong từng nhóm so sánh.
 """
 import csv
 import os
 import statistics
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_scenario as rs  # noqa: E402
 from make_report import wilcoxon_exact  # noqa: E402
 
-ORDER = ["Greedy-PAR", "CP-HLNS-Std", "CP-HLNS-Full (M4)", "CP-HLNS-M5", "ALNS-DAOB"]
+ORDER = ["Greedy-PAR", "CP-HLNS-Std", "CP-HLNS-Full (M4)", "CP-HLNS-M5", "ALNS-DAOB", "ALNS-M5", "ALNS-JCAR"]
 
 
-def label(r):
-    m, c = r.get("method"), r.get("config")
-    if m == "greedy":
+def method_label(cfg_label, method, cfg):
+    if method == "greedy":
         return "Greedy-PAR"
-    if m == "alns":
+    if method == "alns":
+        if cfg_label.startswith("ALNS-") or cfg_label.startswith("ALNS_"):
+            return cfg_label.replace("_", "-") if cfg_label not in ("ALNS",) else "ALNS-DAOB"
         return "ALNS-DAOB"
-    if m == "std" or c == "khong_JCAR":
+    if method == "std" or cfg.get("jcar", 1) == 0:
         return "CP-HLNS-Std"
-    if str(r.get("jcar_mode", "")) == "5" or str(r.get("cfg_jcar_mode", "")) == "5" or c == "M5":
+    if cfg.get("jcar_mode") == 5:
         return "CP-HLNS-M5"
-    if c in ("full_goc", "base", "M4", "M4_full_goc"):
+    if cfg.get("jcar_mode", 4) == 4 and all(k not in cfg for k in ("policy", "par_exp", "jcar_target", "jcar_pairs")) \
+            and cfg.get("n_anc", 8) == 8 and cfg.get("k", 4) == 4 and cfg.get("jcar_topk", 1) == 1 and cfg.get("sa", 1) == 1:
         return "CP-HLNS-Full (M4)"
     return None
+
+
+def budget_tag(cfg):
+    return f"τ={cfg['time_limit']} s" if cfg.get("time_limit") is not None else f"N={cfg['max_iterations']}"
+
+
+def load(spec, errors):
+    scen, src = spec.split("=", 1)
+    sc = rs.load_scenario(scen)
+    path = os.path.join(src, "results.csv") if os.path.isdir(src) else src
+    rows = list(csv.DictReader(open(path)))
+    key = lambda r: (r["config"], r["instance"], r["method"], str(r["seed"]))
+    dup = [k for k, c in Counter(key(r) for r in rows).items() if c > 1]
+    by = {key(r): r for r in rows}
+    out = []
+    for cfg, inst, m, seed in rs.job_grid(sc):
+        lab = method_label(cfg["label"], m, cfg)
+        if lab is None:
+            continue
+        k = (cfg["label"], inst["path"], m, str(seed))
+        if k in dup:
+            errors.append(f"{src}: {k} bị ghi trùng")
+        r = by.get(k)
+        if r is None:
+            errors.append(f"{src}: thiếu lần chạy {k}")
+            continue
+        if r.get("status", "ok") != "ok" or str(r.get("check_errors", "0")) not in ("0", "0.0") or r.get("profit", "") == "":
+            errors.append(f"{src}: {k} chưa đạt (status={r.get('status')}, check_errors={r.get('check_errors')})")
+            continue
+        out.append((f"{lab} [{budget_tag(cfg)}]", budget_tag(cfg), inst["path"], str(seed), r))
+    return out
 
 
 def holm(ps):
@@ -45,50 +84,62 @@ def holm(ps):
     return out
 
 
-def main(out, title, sources):
-    rows = []
-    for s in sources:
-        path = os.path.join(s, "results.csv") if os.path.isdir(s) else s
-        for r in csv.DictReader(open(path)):
-            if r.get("status", "ok") == "ok" and label(r):
-                rows.append(r)
-    runs = defaultdict(dict)
-    for r in rows:
-        runs[(label(r), r["instance"])][r["seed"]] = r
-    methods = [m for m in ORDER if any(k[0] == m for k in runs)]
-    insts = sorted({k[1] for k in runs if all((m, k[1]) in runs for m in methods)})
-    seeds = {i: sorted(set.intersection(*[set(runs[(m, i)]) for m in methods]), key=int) for i in insts}
-    f = lambda m, i, k: statistics.mean(float(runs[(m, i)][s].get(k) or 0) for s in seeds[i])
-    mean = {(m, i): f(m, i, "profit") for m in methods for i in insts}
-    best = {i: max(mean[(m, i)] for m in methods) for i in insts}
-    lines = [f"# {title}", "", f"{len(insts)} instance; seed chung mỗi instance: "
-             + ", ".join(sorted({",".join(seeds[i]) for i in insts})), "",
-             "| Phương pháp | Lợi nhuận TB | MeanRPD (%) | Đơn nhận | Vòng lặp có ứng viên khả thi (%) | Vòng lặp / lần chạy | Thời gian (s) |",
-             "|---|---|---|---|---|---|---|"]
-    for m in methods:
-        rpd = statistics.mean((best[i] - mean[(m, i)]) / max(1.0, abs(best[i])) * 100 for i in insts)
-        acc = statistics.mean(f(m, i, "accepted") for i in insts)
-        it = statistics.mean(f(m, i, "iterations") for i in insts)
-        succ = "—" if m == "Greedy-PAR" else f"{100 * statistics.mean(f(m, i, 'candidates') for i in insts) / max(1e-9, it):.1f}"
-        tm = statistics.mean(f(m, i, "wall_time") for i in insts)
-        lines.append(f"| {m} | {statistics.mean(mean[(m, i)] for i in insts):.1f} | {rpd:.3f} | {acc:.2f} | {succ} | {it:.0f} | {tm:.1f} |")
-    for ref in ("CP-HLNS-Full (M4)", "ALNS-DAOB"):
-        if ref not in methods:
-            continue
-        others = [m for m in methods if m != ref]
-        stats = []
-        for m in others:
-            d = [mean[(m, i)] - mean[(ref, i)] for i in insts]
-            rel = statistics.mean(d[j] / max(1.0, abs(mean[(ref, insts[j])])) * 100 for j in range(len(insts)))
-            w, t = sum(x > 1e-6 for x in d), sum(abs(x) <= 1e-6 for x in d)
-            stats.append((m, rel, w, t, len(d) - w - t, wilcoxon_exact(d)[2]))
-        adj = holm([s[5] for s in stats])
-        lines += ["", f"## So với {ref} (Wilcoxon ghép cặp theo instance, Holm trong nhóm)", "",
-                  "| Phương pháp | Chênh TB (%) | Thắng / hoà / thua | p | p (Holm) |", "|---|---|---|---|---|"]
-        for (m, rel, w, t, l, p), pa in zip(stats, adj):
-            lines.append(f"| {m} | {rel:+.3f} | {w} / {t} / {l} | {p:.4f} | {pa:.4f} |")
-    lines += ["", "Chênh TB: trung bình trên instance của (phương pháp − tham chiếu) / tham chiếu. Thời gian chỉ so được giữa các lần "
-              "chạy trên cùng máy (bảng fixed-time); ở bảng fixed-iteration các phương pháp lấy từ nhiều lần chạy khác nhau."]
+def main(out, title, specs):
+    errors, runs = [], []
+    for spec in specs:
+        runs += load(spec, errors)
+    table = defaultdict(dict)
+    for lab, bud, inst, seed, r in runs:
+        if seed in table[(lab, inst)]:
+            errors.append(f"{lab} {inst} seed {seed} có ở nhiều nguồn")
+        table[(lab, inst)][seed] = r
+    budgets = sorted({b for _, b, _, _, _ in runs})
+    lines = [f"# {title}", ""]
+    for bud in budgets:
+        labs = sorted({lab for lab, b, _, _, _ in runs if b == bud}, key=lambda x: ORDER.index(x.split(" [")[0]) if x.split(" [")[0] in ORDER else 99)
+        insts = sorted({i for (lab, i) in table if lab in labs})
+        for lab in labs:
+            for i in insts:
+                if (lab, i) not in table:
+                    errors.append(f"{lab}: thiếu instance {i}")
+                elif set(table[(lab, i)]) != set(table[(labs[0], i)] if (labs[0], i) in table else {}):
+                    errors.append(f"{lab}, {i}: tập seed {sorted(table[(lab, i)], key=int)} khác {labs[0]}")
+        if errors:
+            break
+        f = lambda m, i, k: statistics.mean(float(table[(m, i)][s].get(k) or 0) for s in table[(m, i)])
+        mean = {(m, i): f(m, i, "profit") for m in labs for i in insts}
+        best = {i: max(mean[(m, i)] for m in labs) for i in insts}
+        seeds = sorted(table[(labs[0], insts[0])], key=int)
+        lines += [f"## Ngân sách {bud}", "", f"{len(insts)} instance × {len(seeds)} seed ({', '.join(seeds)}).", "",
+                  "| Phương pháp | Lợi nhuận TB | MeanRPD (%) | Đơn nhận | Vòng tìm kiếm có ứng viên khả thi (%) | Vòng tìm kiếm / lần chạy | Thời gian (s) |",
+                  "|---|---|---|---|---|---|---|"]
+        for m in labs:
+            rpd = statistics.mean((best[i] - mean[(m, i)]) / max(1.0, abs(best[i])) * 100 for i in insts)
+            it_key = "search_iterations" if all(table[(m, i)][s].get("search_iterations", "") != "" for i in insts for s in table[(m, i)]) else "iterations"
+            it = statistics.mean(f(m, i, it_key) for i in insts)
+            succ = "—" if m.startswith("Greedy") else f"{100 * statistics.mean(f(m, i, 'candidates') for i in insts) / max(1e-9, it):.1f}"
+            lines.append(f"| {m} | {statistics.mean(mean[(m, i)] for i in insts):.1f} | {rpd:.3f} | {statistics.mean(f(m, i, 'accepted') for i in insts):.2f} "
+                         f"| {succ} | {it:.0f} | {statistics.mean(f(m, i, 'wall_time') for i in insts):.1f} |")
+        for ref in [m for m in labs if m.startswith("CP-HLNS-Full (M4)") or m.startswith("ALNS-DAOB")]:
+            others = [m for m in labs if m != ref]
+            st = []
+            for m in others:
+                d = [mean[(m, i)] - mean[(ref, i)] for i in insts]
+                rel = statistics.mean(d[j] / max(1.0, abs(mean[(ref, insts[j])])) * 100 for j in range(len(insts)))
+                w, t = sum(x > 1e-9 for x in d), sum(abs(x) <= 1e-9 for x in d)
+                st.append((m, rel, w, t, len(d) - w - t, wilcoxon_exact(d)[2]))
+            adj = holm([x[5] for x in st])
+            lines += ["", f"### So với {ref} (Wilcoxon ghép cặp theo instance, trên trung bình theo seed; Holm trong nhóm)", "",
+                      "| Phương pháp | Chênh TB (%) | Thắng / hoà / thua | p | p (Holm) |", "|---|---|---|---|---|"]
+            for (m, rel, w, t, l, p), pa in zip(st, adj):
+                lines.append(f"| {m} | {rel:+.3f} | {w} / {t} / {l} | {p:.4f} | {pa:.4f} |")
+        lines.append("")
+    if errors:
+        print("\n".join(errors[:60]))
+        print(f"LỖI: {len(errors)} lỗi; không sinh bảng")
+        return 1
+    lines.append("Chênh TB: trung bình trên instance của (phương pháp − tham chiếu) / tham chiếu. Thời gian chỉ so được giữa các lần "
+                 "chạy trên cùng máy.")
     open(out, "w").write("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0

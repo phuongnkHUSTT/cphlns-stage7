@@ -57,7 +57,7 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         Ablation và nhóm B: sa=0 (bỏ SA), jcar=0 (bỏ JCAR), jcar_target=1 (B6 ưu tiên j*), jcar_topk=K (B7), jcar_pairs=1 (B8).
         rc6: jcar_mode=1|2|3|4 (M1 mandatory-first, M2 không forward check, M3 không quay lui, M4 JCAR gốc; mặc định 4),
         policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
-        rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta=.
+        rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta= ameta=0|1.
 
   --convert <tệp.json> [out=tệp_ra.json]
         In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
@@ -227,6 +227,7 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
             segment: args.usize("aseg", base.alns.segment).max(1),
             eta: args.f64("aeta", base.alns.eta).clamp(0.0, 1.0),
             meta_delta: args.usize("adelta", base.alns.meta_delta),
+            meta_enabled: args.usize("ameta", 1) != 0,
         },
         ..base
     };
@@ -278,6 +279,18 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "alns_rho": params.alns.rho, "alns_segment": params.alns.segment, "alns_eta": params.alns.eta, "alns_delta": params.alns.meta_delta,
         "alns_infeasible": stats.search.alns_infeasible, "alns_meta_destroy": stats.search.alns_meta_destroy,
         "alns_destroy_calls": stats.search.alns_destroy_calls, "alns_repair_calls": stats.search.alns_repair_calls,
+        "alns_meta": params.alns.meta_enabled,
+        "search_iterations": stats.search.search_iterations, "destroy_attempts": stats.search.destroy_attempts,
+        "destroy_failures": stats.search.destroy_failures, "destroy_timeout": stats.search.destroy_timeout,
+        "repair_attempts": stats.search.repair_attempts, "repair_infeasible": stats.search.repair_infeasible,
+        "repair_timeout": stats.search.repair_timeout, "candidate_timeout": stats.search.candidate_timeout,
+        "feasible_candidates": stats.search.candidates, "accepted_candidates": stats.search.accepted_candidates,
+        "new_best_candidates": stats.search.new_best_candidates,
+        "nb_removable": stats.search.nb_removable, "nb_removed": stats.search.nb_removed,
+        "nb_removed_commit": stats.search.nb_removed_commit, "nb_removed_new": stats.search.nb_removed_new,
+        "alns_meta_two_ops": stats.search.alns_meta_two_ops, "alns_rrp1_effective": stats.search.alns_rrp1_effective,
+        "alns_segments": stats.search.alns_segments, "init_seconds": stats.search.init_seconds,
+        "sim_seconds": stats.epoch_log.iter().map(|e| e.sim_seconds).sum::<f64>(),
         "alns_rrp_fallback": stats.search.alns_rrp_fallback, "alns_rrp1": stats.search.alns_code1[0], "alns_ripp1": stats.search.alns_code1[1], "alns_itsr1": stats.search.alns_code1[2],
         "profit": p.net(), "value": p.value, "cost": p.cost,
         "accepted": stats.accepted, "rejected": stats.rejected,

@@ -1,0 +1,65 @@
+# rc7.1: kiểm thử kỹ thuật, tự chạy khi đẩy mã (hoặc bấm Run workflow). Không chạy thí nghiệm nào.
+#   test: checksum dữ liệu, make test (Python, Rust debug và release, đột biến checker), make regress (v1.0);
+#   regress: chạy lại 120 lần Full gốc (rc5) và 48 lần M2, M3 (rc6) trên calibration, so từng lần với regress/rc7_reference.csv.
+name: rc71-tests
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Phiên bản
+        run: |
+          echo "VERSION: $(cat VERSION)"; git rev-parse HEAD
+          rustc --version; cargo --version; python3 --version
+          nproc; grep -m1 "model name" /proc/cpuinfo || true
+      - name: Kiểm tra checksum dữ liệu calibration
+        run: cd dataset/solomon_v3/calibration && sed 's|dataset/solomon_v3/calibration/||' SHA256SUMS_ban_giao.txt | grep '\.json$' | sha256sum -c -
+      - name: Kiểm thử
+        run: make test 2>&1 | tee test.log
+      - name: Hồi quy với v1.0
+        run: make regress 2>&1 | tee regress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-kiem-thu-${{ github.run_number }}
+          path: |
+            test.log
+            regress.log
+          retention-days: 90
+
+  regress:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy lại 168 lần
+        run: python3 scripts/run_scenario.py scenarios/regress_rc7.toml 2>&1 | tee run_regress.log
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/regress_rc7.toml results/regress_rc7 | tee results/regress_rc7/verify.log
+      - name: So từng lần với kết quả rc5, rc6 trên GitHub
+        run: python3 scripts/compare_reference.py scenarios/regress_rc7.toml results/regress_rc7 regress/rc7_reference.csv | tee results/regress_rc7/compare.log
+      - name: Gom log
+        if: always()
+        run: cp run_regress.log results/regress_rc7/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regress-${{ github.run_number }}
+          path: results/regress_rc7/
+          retention-days: 90

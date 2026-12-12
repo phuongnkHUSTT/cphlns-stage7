@@ -88,6 +88,12 @@ pub struct EpochRecord {
     pub candidates: usize,
     pub jcar_invocations: usize,
     pub jcar_success: usize,
+    /// rc7.1: số vòng thực sự tìm kiếm, thời gian khởi tạo của solver, số phân đoạn ALNS hoàn thành, và tổng thời gian xử lý lần
+    /// họp của bộ mô phỏng (cắt `E_h`, khoá, phân loại đơn mới, solver, chốt nhận/từ chối; lớn hơn hoặc bằng `seconds`).
+    pub search_iterations: usize,
+    pub init_seconds: f64,
+    pub alns_segments: usize,
+    pub sim_seconds: f64,
     pub accepted: Vec<usize>,
     pub rejected: Vec<usize>,
 }
@@ -344,6 +350,7 @@ impl Simulator {
     /// Phần chính của một epoch, sau khi đã hé lộ đơn. Thứ tự các bước là bắt buộc: khoá phải sau khi cắt,
     /// kiểm hoàn chỉnh phải sau khi khoá, và chốt nhận/từ chối chỉ sau khi `solve_epoch` trả `S^best`.
     fn optimize(&mut self) {
+        let sim_started = std::time::Instant::now();
         // Bước 1: cắt `E_h` trên từng làn xe; thay làn bằng phần cố định nối với phần sửa được.
         let mut dropped = Vec::new();
         for v in [VehicleType::Truck, VehicleType::Drone] {
@@ -457,6 +464,10 @@ impl Simulator {
             candidates: s.candidates,
             jcar_invocations: s.jcar_invocations,
             jcar_success: s.jcar_success,
+            search_iterations: s.search_iterations,
+            init_seconds: s.init_seconds,
+            alns_segments: s.alns_segments,
+            sim_seconds: 0.0,
             accepted: acc_ids,
             rejected: rej_ids,
         });
@@ -472,6 +483,9 @@ impl Simulator {
                 self.stats.pair_econ_accepted += usize::from(adm == Admission::NegativePair);
                 self.stats.pair_feas_accepted += usize::from(adm == Admission::FeasibilityPair);
             }
+        }
+        if let Some(rec) = self.stats.epoch_log.last_mut() {
+            rec.sim_seconds = sim_started.elapsed().as_secs_f64();
         }
     }
 }

@@ -32,6 +32,7 @@ alns_rho = "CHON"
 alns_segment = "CHON"
 alns_eta = "CHON"
 alns_delta = "CHON"
+alns_meta = "CHON"
 
 [[instances]]
 path = "dataset/solomon_v3/calibration/C102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"

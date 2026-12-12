@@ -126,11 +126,13 @@ pub struct AlnsParams {
     pub eta: f64,
     /// `δ`: số vòng liên tiếp không cải thiện `S^best` để chuyển sang meta-destroy.
     pub meta_delta: usize,
+    /// rc7.1 (A4): bật/tắt meta-destroy (tắt thì không bao giờ dùng hai toán tử phá huỷ, bất kể `δ` và ngân sách).
+    pub meta_enabled: bool,
 }
 
 impl Default for AlnsParams {
     fn default() -> Self {
-        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100 }
+        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true }
     }
 }
 
@@ -240,7 +242,7 @@ impl JcarVariant {
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100 } }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true } }
     }
 }
 

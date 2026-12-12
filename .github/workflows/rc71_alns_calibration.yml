@@ -1,0 +1,72 @@
+# rc7.1: hiệu chỉnh ALNS-DAOB-inspired, 720 lần (ρ × η × meta-destroy, 12 calibration × 5 seed, N = 1 000). Chỉ chạy tay: Actions → rc71_alns_calibration → Run workflow.
+name: rc71_alns_calibration
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/calibration_alns_part${{ matrix.part }}.toml  2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/calibration_alns_part${{ matrix.part }}.toml results/calibration_alns_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: |
+          cp run_part${{ matrix.part }}.log results/calibration_alns_part${{ matrix.part }}/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo) > results/calibration_alns_part${{ matrix.part }}/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alns-calib-part${{ matrix.part }}
+          path: results/calibration_alns_part${{ matrix.part }}/
+          retention-days: 90
+
+  merge:
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: alns-calib-part*
+          path: parts
+      - name: Ghép các phần
+        run: python3 scripts/merge_results.py scenarios/calibration_alns.toml results/calibration_alns parts/alns-calib-part1 parts/alns-calib-part2 parts/alns-calib-part3 parts/alns-calib-part4 
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/calibration_alns | tee results/calibration_alns/report.log || true
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/calibration_alns.toml results/calibration_alns | tee results/calibration_alns/verify.log
+      - name: Tổng hợp
+        run: python3 scripts/select_alns.py results/calibration_alns results/calibration_alns/chon 4 | tee results/calibration_alns/select.log
+      - name: Gom log
+        if: always()
+        run: |
+          for d in parts/*; do cp $d/run_part*.log results/calibration_alns/ 2>/dev/null || true; done
+          for k in $(seq 1 4); do cp parts/alns-calib-part$k/may.txt results/calibration_alns/may_part$k.txt 2>/dev/null || true; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alns-calib-final-${{ github.run_number }}
+          path: results/calibration_alns/
+          retention-days: 90

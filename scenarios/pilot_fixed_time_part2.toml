@@ -1,0 +1,41 @@
+# PHẦN 2/6 (một instance) của pilot_fixed_time.toml.
+name = "pilot_fixed_time"
+description = "Fixed-time budget pilot: Full CP-HLNS and ALNS-DAOB (Li defaults) at 0.2/0.5/1.0/2.0 s per epoch"
+budget_mode = "fixed_time"
+methods = ["full", "alns"]
+seeds = [1, 2, 3]
+keep_solutions = true
+jobs = 1
+output_dir = "results/pilot_fixed_time_part2"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+alns_rho = 0.2
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "t0.2"
+time_limit = 0.2
+
+[[configs]]
+label = "t0.5"
+time_limit = 0.5
+
+[[configs]]
+label = "t1.0"
+time_limit = 1.0
+
+[[configs]]
+label = "t2.0"
+time_limit = 2.0
+
+[[instances]]
+path = "dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "ad1538bc591181ead9aa03d24aac47c2ad37ca15015f659a9b54f3099113cd05"
+
