@@ -10,7 +10,8 @@ lần họp vượt ngân sách và mức vượt, thời gian khởi tạo / t�
 QUY TẮC CHỌN (ghi trước khi xem lợi nhuận; chỉ dùng số vòng của Full CP-HLNS, gộp mọi instance và seed của pilot):
 - Standard budget: τ nhỏ nhất mà ít nhất 90% lần họp không dừng sớm đạt ≥ ngưỡng vòng.
 - Short budget: τ lớn nhất mà dưới 50% lần họp không dừng sớm đạt ≥ ngưỡng vòng (vùng phần lớn lần họp chưa đạt ngưỡng).
-- Không có mức nào thoả một quy tắc thì ghi "không xác định" và dừng để thống nhất cách xử lý; không tự chọn thay.
+- Phải có Short < Standard. Không có mức nào thoả một quy tắc, có mức τ không có lần họp không dừng sớm nào để tính tỉ lệ, hoặc
+  Short không nhỏ hơn Standard thì ghi "KHÔNG CHỐT NGÂN SÁCH" kèm lý do và dừng để thống nhất cách xử lý; không tự chọn thay.
 Phần lợi nhuận được tính và in SAU phần chọn ngân sách, không tham gia quy tắc.
 """
 import csv
@@ -57,7 +58,8 @@ def main(res_dir, out, threshold=1000):
         normal = [e for e in es if e["stop_reason"] != "no_destroy"]
         # Thống kê số vòng và phân đoạn trên các lần họp không dừng sớm (lần họp dừng sớm vì hết yêu cầu gỡ được báo riêng).
         its = [e.get("search_iterations", e["iterations"]) for e in normal] or [0]
-        reach = sum(e.get("search_iterations", e["iterations"]) >= threshold for e in normal) / max(1, len(normal))
+        # Không có lần họp không dừng sớm nào thì tỉ lệ không tính được (None), không coi là 0%.
+        reach = (sum(e.get("search_iterations", e["iterations"]) >= threshold for e in normal) / len(normal)) if normal else None
         share[k] = reach
         early = 1 - len(normal) / max(1, len(es))
         segs = [e.get("alns_segments", 0) for e in normal] or [0]
@@ -69,20 +71,36 @@ def main(res_dir, out, threshold=1000):
         sim = [e.get("sim_seconds", 0.0) for e in es]
         alns = "ALNS" in k[0]
         lines.append(f"| {k[0]} | {k[1]} | {len(es)} | {statistics.mean(its):.0f} | {pct(its, .1):.0f} | {pct(its, .5):.0f} | {pct(its, .9):.0f} | "
-                     f"{100 * reach:.1f}% | {100 * early:.1f}% | {statistics.mean(segs):.2f}" if alns else
+                     f"{'—' if reach is None else f'{100 * reach:.1f}%'} | {100 * early:.1f}% | {statistics.mean(segs):.2f}" if alns else
                      f"| {k[0]} | {k[1]} | {len(es)} | {statistics.mean(its):.0f} | {pct(its, .1):.0f} | {pct(its, .5):.0f} | {pct(its, .9):.0f} | "
-                     f"{100 * reach:.1f}% | {100 * early:.1f}% | —")
+                     f"{'—' if reach is None else f'{100 * reach:.1f}%'} | {100 * early:.1f}% | —")
         lines[-1] += (f" | {100 * no_seg:.1f}%" if alns else " | —") + \
             f" | {len(over)} ({over1}) / {1000 * statistics.mean(over) if over else 0:.2f} / {1000 * max(over) if over else 0:.2f} | " \
             f"{1000 * statistics.mean(init):.1f} | {1000 * statistics.mean(search):.1f} | {1000 * statistics.mean(sim):.1f} |"
     full = sorted([(k[1], share[k]) for k in keys if k[0] == "Full CP-HLNS"])
-    standard = next((t for t, s in full if s >= 0.90), None)
-    short = max((t for t, s in full if s < 0.50), default=None)
+    issues = []
+    missing = [t for t, s in full if s is None]
+    if not full:
+        issues.append("không có kết quả Full CP-HLNS")
+    if missing:
+        issues.append(f"không có lần họp không dừng sớm nào để tính tỉ lệ ở τ = {', '.join(map(str, missing))}")
+    valid = [(t, s) for t, s in full if s is not None]
+    standard = next((t for t, s in valid if s >= 0.90), None)
+    short = max((t for t, s in valid if s < 0.50), default=None)
+    if standard is None:
+        issues.append("Standard: không mức nào đạt 90%")
+    if short is None:
+        issues.append("Short: mọi mức đều có ≥ 50% lần họp đạt ngưỡng")
+    if standard is not None and short is not None and not short < standard:
+        issues.append(f"Short ({short}) không nhỏ hơn Standard ({standard})")
     lines += ["", "## Chọn ngân sách (quy tắc định trước, chỉ dựa trên số vòng của Full CP-HLNS)", "",
               "| τ (s) | Tỉ lệ lần họp không dừng sớm đạt ≥ ngưỡng |", "|---|---|"]
-    lines += [f"| {t} | {100 * s:.1f}% |" for t, s in full]
-    lines += ["", f"- **Standard budget:** {standard if standard is not None else 'không xác định (không mức nào đạt 90%) — cần thống nhất cách xử lý'}",
-              f"- **Short budget:** {short if short is not None else 'không xác định (mọi mức đều có ≥ 50% đạt ngưỡng) — cần thống nhất cách xử lý'}", ""]
+    lines += [f"| {t} | {'không tính được' if s is None else f'{100 * s:.1f}%'} |" for t, s in full]
+    if issues:
+        lines += ["", "**KHÔNG CHỐT NGÂN SÁCH** — cần thống nhất cách xử lý trước khi đi tiếp:"] + [f"- {x}" for x in issues]
+        lines += [f"- (tham khảo) Standard theo quy tắc: {standard}; Short theo quy tắc: {short}", ""]
+    else:
+        lines += ["", f"- **Standard budget:** {standard} s mỗi lần họp", f"- **Short budget:** {short} s mỗi lần họp", ""]
     # Lợi nhuận: tính sau, không tham gia quy tắc chọn.
     prof = defaultdict(list)
     for k in keys:
