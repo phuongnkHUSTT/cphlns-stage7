@@ -136,6 +136,8 @@ pub struct EpochStats {
     pub alns_repair_calls: [usize; 2],
     /// Số vòng dùng chính sách mã 1 của từng nhóm (RRP1, RIPP1, ITSR1).
     pub alns_code1: [usize; 3],
+    /// Số vòng RRP2 rỗng (không có đơn mới đang được xếp) nên chuyển sang RRP1.
+    pub alns_rrp_fallback: usize,
 }
 
 /// rc7: bộ đếm cơ chế JCAR của một nhóm ứng viên (có / không giữ đơn mục tiêu).
@@ -251,6 +253,7 @@ impl EpochStats {
         for k in 0..3 {
             self.alns_code1[k] += o.alns_code1[k];
         }
+        self.alns_rrp_fallback += o.alns_rrp_fallback;
     }
 }
 

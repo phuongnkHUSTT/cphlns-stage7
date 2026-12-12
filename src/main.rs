@@ -278,7 +278,7 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "alns_rho": params.alns.rho, "alns_segment": params.alns.segment, "alns_eta": params.alns.eta, "alns_delta": params.alns.meta_delta,
         "alns_infeasible": stats.search.alns_infeasible, "alns_meta_destroy": stats.search.alns_meta_destroy,
         "alns_destroy_calls": stats.search.alns_destroy_calls, "alns_repair_calls": stats.search.alns_repair_calls,
-        "alns_rrp1": stats.search.alns_code1[0], "alns_ripp1": stats.search.alns_code1[1], "alns_itsr1": stats.search.alns_code1[2],
+        "alns_rrp_fallback": stats.search.alns_rrp_fallback, "alns_rrp1": stats.search.alns_code1[0], "alns_ripp1": stats.search.alns_code1[1], "alns_itsr1": stats.search.alns_code1[2],
         "profit": p.net(), "value": p.value, "cost": p.cost,
         "accepted": stats.accepted, "rejected": stats.rejected,
         "epochs": stats.epochs, "iterations": stats.search.iterations,

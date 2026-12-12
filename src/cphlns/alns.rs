@@ -280,6 +280,7 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
     let mut p2 = 0.0;
     let mut no_improve = 0usize;
     let seg_len = a.segment.max(1);
+    let mut stop_reason: Option<StopReason> = None;
 
     while started.elapsed().as_secs_f64() < params.epoch_time_limit && stats.iterations < params.max_iterations {
         // Đầu mỗi phân đoạn (trừ phân đoạn đầu): cập nhật trọng số theo (18), đặt lại điểm, tìm kiếm cục bộ chọn lọc trên lời giải
@@ -313,12 +314,22 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         stats.alns_code1[1] += usize::from(pol.ripp1);
         stats.alns_code1[2] += usize::from(pol.itsr1);
 
-        // Phá huỷ (một toán tử, hoặc hai khi meta-destroy) rồi sửa chữa.
-        let pool = removable_pool(&current, pol.rrp1);
+        // Phá huỷ (một toán tử, hoặc hai khi meta-destroy) rồi sửa chữa. RRP2 rỗng (không đơn mới nào đang được xếp) thì chuyển sang
+        // RRP1 và ghi bộ đếm; cả hai rỗng (không còn gì gỡ được) thì dừng epoch, như điều kiện `q̂(S) = 0` của CP-HLNS.
+        let mut pool = removable_pool(&current, pol.rrp1);
+        if pool.is_empty() && !pol.rrp1 {
+            pool = removable_pool(&current, true);
+            stats.alns_rrp_fallback += 1;
+        }
+        if pool.is_empty() {
+            stats.iterations -= 1;
+            stop_reason = Some(StopReason::NoDestroy);
+            break;
+        }
         let mut has_candidate = false;
         let mut ops: Vec<usize> = Vec::new();
-        let mut rop = 0;
-        if !pool.is_empty() {
+        let rop;
+        {
             let target = ((a.rho * pool.len() as f64).ceil() as usize).max(1);
             let meta = no_improve >= a.meta_delta;
             stats.alns_meta_destroy += usize::from(meta);
@@ -396,7 +407,7 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         );
     }
     stats.take_par_counters();
-    stats.stop_reason = if stats.iterations >= params.max_iterations { StopReason::Iterations } else { StopReason::Time };
+    stats.stop_reason = stop_reason.unwrap_or(if stats.iterations >= params.max_iterations { StopReason::Iterations } else { StopReason::Time });
     stats.seconds = started.elapsed().as_secs_f64();
     stats.timeout_in = crate::deadline::tripped().or(if stats.stop_reason == StopReason::Time { Some("loop") } else { None });
     (best, stats)
