@@ -155,6 +155,35 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
   báo cáo checker bị sửa; mô phỏng hai phần thu nhỏ (14 lần chạy) → ghép → báo cáo → PASS.
 - Thuật toán không đổi so với v1.1-rc4.
 
+## v1.1-rc7 (12/12/2026) — ALNS-DAOB-inspired, M5, thống kê cơ chế JCAR, so sánh quyết định trên calibration
+
+Theo bản chốt ngày 12/12/2026. Mặc định của CP-HLNS giữ nguyên: M1–M4 và mọi cấu hình cũ trùng `v1.1-rc6` trên 27/27 lần chạy so
+sánh (mọi số đo trừ thời gian); workflow chạy lại 120 lần `full_goc` của nhóm B và 48 lần M2/M3 của rc6, so từng lần.
+
+- **ALNS-DAOB-inspired** (`method=alns`, `src/cphlns/alns.rs`, đặc tả `docs/ALNS_DAOB_rc7.md`): sáu toán tử phá huỷ, hai toán tử
+  sửa chữa, ba nhóm chính sách RRP/RIPP/ITSR theo DAOB, chọn toán tử thích nghi theo phân đoạn, meta-destroy, tìm kiếm cục bộ chọn
+  lọc; cùng khởi tạo, quyền tái phân công, tìm kiếm cục bộ, SA, ngân sách và checker với CP-HLNS. Tham số `arho= aseg= aeta= adelta=`.
+- **M5 Equal-priority repair** (`jcar_mode=5`, thích nghi từ RIPP-1 + ITSR-2): cam kết và đơn mới chung tập ứng viên, cùng điểm
+  `v_i − ΔC_i`; cam kết xét bất kể dấu, đơn mới chỉ khi vượt `ε_P`; không ưu tiên cam kết tới hạn, không forward checking, không quay
+  lui, không veto; cam kết hết vị trí thì huỷ; chèn hết cam kết thì PAR. M2 đổi tên Unprotected interleaved repair.
+- **M2, M3 không lưu điểm quay lui** (chỉ M4 lưu); M2 chèn thẳng không qua bản sao. Fixed-iteration trùng rc6.
+- **Thống kê cơ chế JCAR** (chỉ đọc), tách theo ứng viên giữ (`tk`) / không giữ (`nt`) đơn mục tiêu: số ứng viên, được chấp nhận,
+  tạo `S^best`; tổng thay đổi doanh thu và chi phí của ứng viên được chấp nhận và của ứng viên tạo `S^best`; số đơn mới khác được
+  xếp thêm (`jcar_{tk,nt}_{cand,acc,best,drev_acc,dcost_acc,drev_best,dcost_best,other_new_acc}`).
+- **Chính sách cam kết**: `validate_commitment_policy` trong solver (ứng viên vi phạm bị loại, đếm `policy_violations`; kế hoạch
+  công bố vi phạm là bất biến vỡ). Checker nhận `--expect-policy` từ kịch bản (bộ chạy truyền tự động) và kiểm theo chính sách kỳ
+  vọng; lời giải định dạng `cphlns-solution-2` bắt buộc có trường chính sách và bộ đếm; tính lại độc lập cả bộ đếm `final_*`.
+  `test_checker.py` 28/28 ca.
+- **Bộ chạy kịch bản**: phương pháp `alns`; mỗi cấu hình có thể khai `methods`, `seeds` riêng.
+- **Kịch bản và công cụ**: `regress_rc7.toml` + `scripts/compare_reference.py` + `regress/rc7_reference.csv`; `calibration_rc7.toml`
+  (M5 10 seed, PAR-SP-All seed 1–5); `calibration_alns.toml` (+3 phần; ρ × η, 360 lần chạy); `scripts/select_alns.py` (chọn ALNS theo
+  MeanRPD nhỏ nhất, quy tắc định trước, sinh kịch bản quyết định từ hai khuôn `decision_fixed_*.template.toml`);
+  `scripts/decision_table.py` (bảng quyết định, Wilcoxon so với Full M4 và với ALNS, Holm); `trial_rc7_alns_vs_full.toml` (thử nghiệm
+  sơ bộ, dữ liệu thô gửi kiểm tra độc lập).
+- **Workflow** `.github/workflows/rc7.yml` (`cphlns-rc7`): kiểm thử → hồi quy, M5 + PAR-SP-All, hiệu chỉnh ALNS (song song) → chọn
+  ALNS → fixed-iteration và fixed-time 0,5 s mỗi lần họp (mọi phương pháp của một instance chạy tuần tự trên cùng máy, không giới hạn
+  N) → bảng quyết định. `rc6.yml` từ nay chỉ chạy tay. Chỉ dùng 12 instance calibration.
+
 ## v1.1-rc6 (12/12/2026) — RQ1, C1, C2: chính sách cam kết, JCAR M1–M4, PAR-S-EXP
 
 Theo bản chốt ngày 12/12/2026. Mọi mặc định giữ nguyên: dấu vân tay trùng `v1.1-rc5` trên 36/36 lần chạy (6 pilot × 3

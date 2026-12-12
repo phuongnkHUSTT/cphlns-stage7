@@ -1,0 +1,260 @@
+# rc7: chạy tự động khi đẩy mã lên nhánh main/master, hoặc bấm "Run workflow" trong tab Actions. Chỉ dùng 12 instance calibration.
+#   1) test: kiểm thử, hồi quy v1.0, checksum dữ liệu;
+#   2) song song: regress (chạy lại 168 lần của rc5/rc6, phải trùng từng lần), jcarpar (M5 120 lần + PAR-SP-All 60 lần),
+#      alns (hiệu chỉnh ALNS-DAOB-inspired, 360 lần, ba phần);
+#   3) alns-select: ghép, nghiệm thu, chọn cấu hình ALNS theo MeanRPD (quy tắc định trước), sinh kịch bản quyết định;
+#   4) song song: decision-fi (fixed-iteration: Greedy-PAR, ALNS 240 lần) và decision-ft (fixed-time 0,5 s/lần họp, mọi phương pháp
+#      của một instance chạy tuần tự trên cùng máy, 600 lần, bốn phần);
+#   5) decision: ghép, nghiệm thu, bảng quyết định fixed-iteration và fixed-time.
+# Kết quả cuối: artifact "rc7-final-<số>" (bảng quyết định, chọn ALNS, báo cáo, nghiệm thu) và các artifact chi tiết.
+name: cphlns-rc7
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: cphlns-rc7
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Phiên bản
+        run: |
+          echo "VERSION: $(cat VERSION)"
+          git describe --tags --always
+          git rev-parse HEAD
+          rustc --version; cargo --version; python3 --version
+          nproc; grep -m1 "model name" /proc/cpuinfo || true
+      - name: Kiểm tra checksum dữ liệu calibration
+        run: cd dataset/solomon_v3/calibration && sed 's|dataset/solomon_v3/calibration/||' SHA256SUMS_ban_giao.txt | grep '\.json$' | sha256sum -c -
+      - name: Kiểm thử (Python, Rust debug và release, đột biến checker)
+        run: make test 2>&1 | tee test.log
+      - name: Hồi quy với v1.0
+        run: make regress 2>&1 | tee regress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-kiem-thu-${{ github.run_number }}
+          path: |
+            test.log
+            regress.log
+          retention-days: 90
+
+  regress:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy lại full_goc (120) và M2, M3 (48)
+        run: python3 scripts/run_scenario.py scenarios/regress_rc7.toml 2>&1 | tee run_regress.log
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/regress_rc7.toml results/regress_rc7 | tee results/regress_rc7/verify.log
+      - name: So từng lần với kết quả rc5, rc6 trên GitHub
+        run: python3 scripts/compare_reference.py results/regress_rc7 regress/rc7_reference.csv | tee results/regress_rc7/compare.log
+      - name: Gom log
+        if: always()
+        run: cp run_regress.log results/regress_rc7/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regress-rc7-${{ github.run_number }}
+          path: results/regress_rc7/
+          retention-days: 90
+
+  jcarpar:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chạy M5 và PAR-SP-All (180)
+        run: python3 scripts/run_scenario.py scenarios/calibration_rc7.toml 2>&1 | tee run_rc7.log
+      - name: Báo cáo
+        if: always()
+        run: python3 scripts/make_report.py results/calibration_rc7 | tee results/calibration_rc7/report.log || true
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/calibration_rc7.toml results/calibration_rc7 | tee results/calibration_rc7/verify.log
+      - name: Gom log
+        if: always()
+        run: cp run_rc7.log results/calibration_rc7/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration-rc7
+          path: results/calibration_rc7/
+          retention-days: 90
+
+  alns:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Hiệu chỉnh ALNS, phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/calibration_alns_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/calibration_alns_part${{ matrix.part }}.toml results/calibration_alns_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: cp run_part${{ matrix.part }}.log results/calibration_alns_part${{ matrix.part }}/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alns-part${{ matrix.part }}
+          path: results/calibration_alns_part${{ matrix.part }}/
+          retention-days: 90
+
+  alns-select:
+    needs: alns
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: alns-part*
+          path: parts
+      - name: Ghép ba phần
+        run: python3 scripts/merge_results.py scenarios/calibration_alns.toml results/calibration_alns parts/alns-part1 parts/alns-part2 parts/alns-part3
+      - name: Báo cáo
+        run: python3 scripts/make_report.py results/calibration_alns | tee results/calibration_alns/report.log
+      - name: Nghiệm thu (360 lần chạy)
+        run: python3 scripts/verify_results.py scenarios/calibration_alns.toml results/calibration_alns | tee results/calibration_alns/verify.log
+      - name: Chọn cấu hình ALNS và sinh kịch bản quyết định
+        run: python3 scripts/select_alns.py results/calibration_alns decision 4 | tee results/calibration_alns/select.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calibration-alns
+          path: results/calibration_alns/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: decision-scenarios
+          path: decision/
+          retention-days: 90
+
+  decision-fi:
+    needs: alns-select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: decision-scenarios
+          path: decision
+      - name: Fixed-iteration (Greedy-PAR, ALNS)
+        run: python3 scripts/run_scenario.py decision/decision_fixed_iteration.toml 2>&1 | tee run_fi.log
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py decision/decision_fixed_iteration.toml results/decision_fixed_iteration | tee results/decision_fixed_iteration/verify.log
+      - name: Gom log
+        if: always()
+        run: cp run_fi.log results/decision_fixed_iteration/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decision-fi
+          path: results/decision_fixed_iteration/
+          retention-days: 90
+
+  decision-ft:
+    needs: alns-select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: decision-scenarios
+          path: decision
+      - name: Fixed-time, phần ${{ matrix.part }} (tuần tự, một tiến trình)
+        run: python3 scripts/run_scenario.py decision/decision_fixed_time_part${{ matrix.part }}.toml --jobs 1 2>&1 | tee run_ft${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py decision/decision_fixed_time_part${{ matrix.part }}.toml results/decision_fixed_time_part${{ matrix.part }}
+      - name: Gom log
+        if: always()
+        run: |
+          cp run_ft${{ matrix.part }}.log results/decision_fixed_time_part${{ matrix.part }}/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo) > results/decision_fixed_time_part${{ matrix.part }}/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decision-ft-part${{ matrix.part }}
+          path: results/decision_fixed_time_part${{ matrix.part }}/
+          retention-days: 90
+
+  decision:
+    needs: [jcarpar, regress, decision-fi, decision-ft]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Ghép fixed-time
+        run: python3 scripts/merge_results.py art/decision-scenarios/decision_fixed_time.toml results/decision_fixed_time art/decision-ft-part1 art/decision-ft-part2 art/decision-ft-part3 art/decision-ft-part4
+      - name: Nghiệm thu fixed-time (600 lần chạy)
+        run: python3 scripts/verify_results.py art/decision-scenarios/decision_fixed_time.toml results/decision_fixed_time | tee results/decision_fixed_time/verify.log
+      - name: Bảng quyết định
+        if: always()
+        run: |
+          mkdir -p final
+          python3 scripts/decision_table.py final/bang_quyet_dinh_fixed_time.md "Bảng quyết định, fixed-time 0,5 s mỗi lần họp (calibration, cùng máy theo instance)" results/decision_fixed_time
+          python3 scripts/decision_table.py final/bang_quyet_dinh_fixed_iteration.md "Bảng quyết định, fixed-iteration N = 1 000 (calibration)" art/decision-fi regress/rc7_reference.csv art/calibration-rc7
+          python3 scripts/make_report.py art/calibration-rc7 > /dev/null || true
+          cp art/calibration-alns/select.log final/chon_alns.md || true
+          cp art/regress-rc7-*/compare.log final/hoi_quy_rc5_rc6.log || true
+          cp art/calibration-rc7/report.md final/report_M5_PAR_SP_All.md || true
+          for p in 1 2 3 4; do cp art/decision-ft-part$p/may.txt final/may_fixed_time_part$p.txt 2>/dev/null || true; done
+          cp results/decision_fixed_time/verify.log final/nghiem_thu_fixed_time.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-final-${{ github.run_number }}
+          path: final/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decision-fixed-time-${{ github.run_number }}
+          path: results/decision_fixed_time/
+          retention-days: 90

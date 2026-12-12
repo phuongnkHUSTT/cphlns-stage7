@@ -6,9 +6,8 @@
 # Kết quả: artifact "pilot-rq1-final-<số>", "calibration-c1c2-final-<số>", "calibration-nhomB-final-<số>" (nếu chạy) và "logs-kiem-thu-<số>".
 name: cphlns-rc6
 
+# Từ rc7: chỉ chạy tay (Actions → Run workflow), để đẩy rc7 không chạy lại rc6.
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 permissions:

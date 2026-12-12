@@ -1,53 +1,29 @@
-# Chạy trên GitHub (v1.1-rc6)
+# Chạy trên GitHub (v1.1-rc7)
 
-Không cần sửa gì. Chỉ cần đưa nguyên thư mục này lên một repo GitHub private. Đẩy lên là workflow **cphlns-rc6**
-(tab **Actions**) tự chạy. Muốn chạy lại thì vào Actions → cphlns-rc6 → **Run workflow**.
+Không cần sửa gì. Đẩy mã lên repo private là workflow **cphlns-rc7** (tab **Actions**) tự chạy. Muốn chạy lại: Actions →
+cphlns-rc7 → **Run workflow**. Các workflow cũ (calibration-nhomB, cphlns-rc6) chỉ chạy tay nên không chạy lại.
 
-## Đưa mã lên
+## Đưa mã lên repo đang dùng (đã có rc5, rc6)
 
-**Repo mới (chưa đẩy bản nào):** tạo repo trống (không tạo README), rồi
+Giải nén gói cập nhật `rc7_cap_nhat.zip`, chép đè toàn bộ nội dung thư mục bên trong vào thư mục repo trên máy (chọn Replace), rồi
+trong GitHub Desktop: Summary `v1.1-rc7` → Commit to master → Push origin.
 
-```
-cd cphlns-v1.1
-git remote add origin https://github.com/<tài-khoản>/<repo-mới>.git
-git push -u origin master --tags
-```
+## Workflow làm gì (chỉ 12 instance calibration)
 
-Hoặc dùng GitHub Desktop: File → Add local repository → chọn thư mục `cphlns-v1.1` → Publish repository (giữ dấu tick
-"Keep this code private").
-
-**Repo đã đẩy bản rc5 trước đó:** thư mục này chứa nguyên lịch sử rc5 cộng các commit rc6, nên chỉ cần đẩy tiếp lên repo cũ:
-
-```
-cd cphlns-v1.1
-git remote add origin https://github.com/<tài-khoản>/<repo-cũ>.git
-git push origin master --tags
-```
-
-(GitHub Desktop: File → Add local repository → chọn thư mục này → Repository → Repository settings → Remote: dán địa chỉ
-repo cũ → Save → Push origin.) Không cần đợi lần chạy rc5 xong.
-
-## Workflow làm gì
-
-1. **test** (khoảng 5 phút): kiểm tra checksum 12 instance calibration, `make test`, `make regress`. Đồng thời xem repo đã có
-   lần chạy calibration nhóm B nào chưa (đang chạy hoặc đã thành công).
+1. **test** (khoảng 6 phút): checksum dữ liệu, `make test`, `make regress`.
 2. Chạy song song:
-   - **rq1** (khoảng 30 phút): pilot RQ1, 6 pilot × 3 chính sách cam kết × 5 seed = 90 lần chạy;
-   - **c1c2** (khoảng 1 giờ 15 phút, ba máy): calibration C1 + C2, 600 lần chạy (tham chiếu M4 lấy từ kết quả nhóm B, không chạy lại);
-   - **nhomB** (khoảng 2 giờ, hai máy): calibration nhóm B, 840 lần chạy — **chỉ chạy nếu repo chưa có** lần chạy nhóm B nào
-     đang chạy hoặc đã thành công (tức là repo mới). Repo đã đẩy rc5 thì bước này được bỏ qua.
-3. Ghép các phần, sinh `report.md`, nghiệm thu từng kịch bản (phải in `PASS: 90/90`, `PASS: 600/600`, `PASS: 840/840`).
+   - **regress**: chạy lại 120 lần Full gốc của nhóm B và 48 lần M2, M3 của rc6; phải trùng từng lần (in `PASS: 168/168`);
+   - **jcarpar**: M5 (120 lần) và PAR-SP-All (60 lần);
+   - **alns** (ba máy): hiệu chỉnh ALNS-DAOB, 360 lần.
+3. **alns-select**: ghép, nghiệm thu, chọn cấu hình ALNS theo quy tắc định trước, sinh kịch bản quyết định.
+4. Chạy song song: **decision-fi** (fixed-iteration, 240 lần) và **decision-ft** (fixed-time 0,5 s mỗi lần họp, bốn máy, 600 lần;
+   mọi phương pháp của một instance chạy lần lượt trên cùng một máy).
+5. **decision**: ghép, nghiệm thu, sinh hai bảng quyết định.
+
+Tổng cộng khoảng 2,5–3 giờ; dùng khoảng 500 phút trong hạn mức GitHub Actions.
 
 ## Lấy kết quả
 
-Khi lần chạy hiện dấu ✓ xanh, bấm vào nó, kéo xuống mục **Artifacts** và tải:
-
-- `pilot-rq1-final-<số>`
-- `calibration-c1c2-final-<số>`
-- `calibration-nhomB-final-<số>` (nếu có; repo đã đẩy rc5 thì lấy artifact này ở lần chạy calibration-nhomB)
-- `logs-kiem-thu-<số>`
-
-Gửi nguyên các tệp này cho thầy. Nếu bước nào báo đỏ, gửi nguyên artifact và log của lần chạy đó; không tự sửa mã hay kịch bản.
-
-Thời gian chạy dùng khoảng 220 phút trong hạn mức miễn phí 2 000 phút mỗi tháng cho repo private (khoảng 470 phút nếu chạy
-cả nhóm B).
+Khi lần chạy có dấu ✓ xanh, tải ở mục **Artifacts**: `rc7-final-<số>` (bảng quyết định, cấu hình ALNS được chọn, hồi quy), và gửi
+thêm `calibration-alns`, `calibration-rc7`, `decision-fi`, `decision-fixed-time-<số>`, `regress-rc7-<số>`, `logs-kiem-thu-<số>`.
+Nếu bước nào báo đỏ, gửi nguyên artifact và log của lần chạy đó; không tự sửa mã hay kịch bản.
