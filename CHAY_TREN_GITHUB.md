@@ -1,6 +1,11 @@
-# Chạy kịch bản calibration nhóm B trên GitHub
+# Chạy trên GitHub (v1.1-rc6)
 
-Không cần sửa gì. Chỉ cần đưa nguyên thư mục này lên một repo GitHub mới (để trống, không tạo README):
+Không cần sửa gì. Chỉ cần đưa nguyên thư mục này lên một repo GitHub private. Đẩy lên là workflow **cphlns-rc6**
+(tab **Actions**) tự chạy. Muốn chạy lại thì vào Actions → cphlns-rc6 → **Run workflow**.
+
+## Đưa mã lên
+
+**Repo mới (chưa đẩy bản nào):** tạo repo trống (không tạo README), rồi
 
 ```
 cd cphlns-v1.1
@@ -8,16 +13,41 @@ git remote add origin https://github.com/<tài-khoản>/<repo-mới>.git
 git push -u origin master --tags
 ```
 
-Đẩy lên là workflow `calibration-nhomB` (tab **Actions**) tự chạy. Muốn chạy lại thì vào Actions → calibration-nhomB →
-**Run workflow**.
+Hoặc dùng GitHub Desktop: File → Add local repository → chọn thư mục `cphlns-v1.1` → Publish repository (giữ dấu tick
+"Keep this code private").
 
-Workflow làm lần lượt:
+**Repo đã đẩy bản rc5 trước đó:** thư mục này chứa nguyên lịch sử rc5 cộng các commit rc6, nên chỉ cần đẩy tiếp lên repo cũ:
 
-1. **test** (khoảng 5 phút): kiểm tra checksum 12 instance calibration, `make test` (test Python, test Rust debug và release,
-   test đột biến của checker), `make regress` (hồi quy với v1.0).
-2. **run** (khoảng 2 giờ, hai máy song song): phần 1 gồm `full_goc, B6, B8, B6_B8`; phần 2 gồm `B6_B7_B8, khong_JCAR, khong_SA`.
-   Mỗi phần chạy bộ kiểm tra độc lập trên từng lời giải rồi tự nghiệm thu.
-3. **merge**: ghép hai phần thành 840 lần chạy, sinh `report.md`, nghiệm thu lần cuối (phải in `PASS: 840/840 ...`).
+```
+cd cphlns-v1.1
+git remote add origin https://github.com/<tài-khoản>/<repo-cũ>.git
+git push origin master --tags
+```
 
-Khi xong, tải artifact **calibration-nhomB-final-<số>** (và **logs-kiem-thu-<số>**) ở cuối trang của lần chạy và gửi
-nguyên cho thầy. Nếu bước nào báo đỏ, gửi nguyên artifact và log của lần chạy đó; không tự sửa mã hay kịch bản.
+(GitHub Desktop: File → Add local repository → chọn thư mục này → Repository → Repository settings → Remote: dán địa chỉ
+repo cũ → Save → Push origin.) Không cần đợi lần chạy rc5 xong.
+
+## Workflow làm gì
+
+1. **test** (khoảng 5 phút): kiểm tra checksum 12 instance calibration, `make test`, `make regress`. Đồng thời xem repo đã có
+   lần chạy calibration nhóm B nào chưa (đang chạy hoặc đã thành công).
+2. Chạy song song:
+   - **rq1** (khoảng 30 phút): pilot RQ1, 6 pilot × 3 chính sách cam kết × 5 seed = 90 lần chạy;
+   - **c1c2** (khoảng 1 giờ 15 phút, ba máy): calibration C1 + C2, 720 lần chạy;
+   - **nhomB** (khoảng 2 giờ, hai máy): calibration nhóm B, 840 lần chạy — **chỉ chạy nếu repo chưa có** lần chạy nhóm B nào
+     đang chạy hoặc đã thành công (tức là repo mới). Repo đã đẩy rc5 thì bước này được bỏ qua.
+3. Ghép các phần, sinh `report.md`, nghiệm thu từng kịch bản (phải in `PASS: 90/90`, `PASS: 720/720`, `PASS: 840/840`).
+
+## Lấy kết quả
+
+Khi lần chạy hiện dấu ✓ xanh, bấm vào nó, kéo xuống mục **Artifacts** và tải:
+
+- `pilot-rq1-final-<số>`
+- `calibration-c1c2-final-<số>`
+- `calibration-nhomB-final-<số>` (nếu có; repo đã đẩy rc5 thì lấy artifact này ở lần chạy calibration-nhomB)
+- `logs-kiem-thu-<số>`
+
+Gửi nguyên các tệp này cho thầy. Nếu bước nào báo đỏ, gửi nguyên artifact và log của lần chạy đó; không tự sửa mã hay kịch bản.
+
+Thời gian chạy dùng khoảng 300 phút trong hạn mức miễn phí 2 000 phút mỗi tháng cho repo private (khoảng 550 phút nếu chạy
+cả nhóm B).

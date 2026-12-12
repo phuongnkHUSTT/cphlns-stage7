@@ -155,6 +155,49 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
   báo cáo checker bị sửa; mô phỏng hai phần thu nhỏ (14 lần chạy) → ghép → báo cáo → PASS.
 - Thuật toán không đổi so với v1.1-rc4.
 
+## v1.1-rc6 (12/12/2026) — RQ1, C1, C2: chính sách cam kết, JCAR M1–M4, PAR-S-EXP
+
+Theo bản chốt ngày 12/12/2026. Mọi mặc định giữ nguyên: dấu vân tay trùng `v1.1-rc5` trên 36/36 lần chạy (6 pilot × 3
+phương pháp × 2 seed) và 18/18 lần chạy biến thể nhóm B (so mọi số đo trừ thời gian).
+
+- **Chính sách cam kết** (`policy=0|1|2`, `AlgoParams::commitment_policy`, áp cho mọi phương pháp). Phương tiện được gán =
+  xe phục vụ đơn trong kế hoạch công bố cuối epoch đơn được nhận chính thức (`VRPState::home`, ghi trong `Simulator::optimize`
+  sau `finalize_admissions`). `0` Fully-flexible (như v1.1); `1` Mode-fixed: được đổi xe cùng loại, không đổi phương thức;
+  `2` Vehicle-fixed: chỉ đổi thứ tự và đổi chuyến trên chính xe đó. Thực thi ở mọi nơi có thể đổi xe: `feasible_positions`,
+  `joint_positions` (cả sửa chữa, PAR, JCAR, relocate), swap và merge của tìm kiếm cục bộ. Quy tắc khoá trạng thái thực thi không đổi.
+- **JCAR M1–M4** (`jcar_mode=1..4`, mặc định 4 = Algorithm 4). Cùng đơn mục tiêu, cùng tập bị gỡ, cùng luật R3 cho cam kết và
+  luật PAR cho đơn mới. M1 mandatory-first: chèn hết cam kết theo R3 rồi PAR. M2 Li-inspired: chèn xen kẽ, không forward checking
+  (không kiểm cam kết còn chỗ, không ưu tiên cam kết tới hạn), không quay lui. M3: forward checking, không quay lui. M4: đủ cả ba.
+  Lần tái thiết không phủ đủ cam kết thì bị huỷ (đếm `jcar_dead_end`). Kết hợp được với B6–B8.
+- **PAR-S-EXP** (`par_exp=E`; dùng với `nanc=0`). Sau khi PAR dừng, chèn thử lần lượt các đơn mới còn chèn được (lợi nhuận biên
+  đơn lẻ tốt nhất trước) rồi chạy lại PAR trên bản sao; chỉ giữ khi `Σ v (đơn mới) − C` tăng vượt `ε_P`. Tối đa `E` lần thử mỗi lần
+  gọi PAR; không bao giờ giữ lời giải kém hơn. Đơn được nhận theo cách này mang nhãn `Admission::Exploratory`.
+- **Bộ đếm mới** (chỉ đọc, không đổi lựa chọn), ghi trong JSON số đo và CSV:
+  - tái phân công **thực sự giữa hai kế hoạch công bố liên tiếp**: `plan_reassign_vehicle`, `plan_truck_to_drone`,
+    `plan_drone_to_truck` (cộng dồn theo epoch); **kế hoạch cuối so với lúc nhận**: `final_reassign_vehicle`,
+    `final_truck_to_drone`, `final_drone_to_truck` (số cam kết);
+  - tái phân công **trong tìm kiếm** (ở mỗi ứng viên được SA chấp nhận, so với lời giải hiện tại ngay trước đó):
+    `search_reassign_vehicle`, `search_truck_to_drone`, `search_drone_to_truck`; riêng ứng viên JCAR: `jcar_reassign_vehicle`,
+    `jcar_reassign_mode`;
+  - `jcar_dead_end`; `par_pair_evals`, `par_pair_insertions` (cặp được đánh giá / được chèn, mọi lời giải trung gian; số cặp có
+    trong kế hoạch công bố vẫn là `pair_accepted`, `pair_econ_accepted`, `pair_feas_accepted`); `exp_trials`, `exp_success`,
+    `exp_accepted`; `served_truck`, `served_drone`.
+- **Checker** (`check_solution.py`): kiểm chính sách cam kết trên mọi kế hoạch công bố và lời giải cuối; tính lại độc lập ba bộ
+  đếm `plan_*` và so với số solver báo. `test_checker.py` thêm 3 ca đột biến (24/24 đạt).
+- **Kịch bản**: `pilot_rq1.toml` (6 pilot × 3 chính sách × 5 seed = 90 lần chạy); `calibration_c1c2.toml` (12 calibration ×
+  10 seed × {M4_full_goc, M1, M2, M3, PAR_S, PAR_S_EXP} = 720 lần chạy) và ba phần `calibration_c1c2_part1..3.toml`.
+  `M4_full_goc` trùng cấu hình `full_goc` của `calibration_nhomB` nên hai kết quả phải trùng từng lần chạy.
+- **Workflow** `.github/workflows/rc6.yml` (tên `cphlns-rc6`): đẩy mã là chạy kiểm thử, rồi song song pilot RQ1, C1+C2 (ba phần)
+  và calibration nhóm B (hai phần) nếu repo chưa có lần chạy nào của workflow `calibration-nhomB` đang chạy hoặc đã thành công;
+  ghép, báo cáo, nghiệm thu từng kịch bản. `calibration_nhomB.yml` từ nay chỉ chạy tay, để đẩy rc6 lên repo đã chạy rc5 không chạy lại 840 lần.
+- **Kiểm thử:** `make test` đạt (14 test Python, 142 test Rust ở debug và release, 24/24 ca đột biến); hồi quy với v1.0 không
+  đổi (Greedy-PAR 18/18, Std 16/18, Full 16/18 như rc5). Test mới: chính sách lọc vị trí chỉ của cam kết; Vehicle-fixed giữ mọi
+  cam kết trên xe được gán qua relocate/swap/merge; Mode-fixed vẫn chuyển giữa hai xe tải nhưng chặn swap đổi phương thức; chạy
+  trọn chân trời một pilot với ba chính sách (Vehicle-fixed: 0 tái phân công; Mode-fixed: 0 đổi phương thức); M1–M3 không quay
+  lui, có ca M4 cứu được nhờ quay lui mà M3 phải huỷ; M1 không chèn xen kẽ; mọi tổ hợp B6–B8 × M1–M4 phủ đủ cam kết; PAR-S-EXP
+  nhận được cặp lỗ-khi-đi-riêng mà PAR-S bỏ, và không giữ lời giải kém hơn. Mô phỏng thu nhỏ quy trình workflow (RQ1 6 lần chạy;
+  C1+C2 ba phần × 4 lần chạy → ghép → báo cáo → nghiệm thu): PASS.
+
 ### Đã bỏ
 
 - `src/experiment.rs`, `scripts/run_experiments.py`, `scripts/make_tables.py` (giao thức cũ theo đồng hồ, quét α).
