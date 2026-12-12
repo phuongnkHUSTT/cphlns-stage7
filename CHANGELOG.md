@@ -123,6 +123,25 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
 | Bỏ JCAR | 627 303 | −1,59% | 5 / 6 / 19 (p = 0,001 theo lần chạy) |
 | Bỏ SA | 634 488 | −0,33% | 8 / 5 / 17 |
 
+## Bản thống nhất v1.1-rc4 (12/12/2026) — nhóm B hoàn thiện, mặc định chưa đổi
+
+- **Tích hợp patch RC3 của đồng nghiệp** (A6: kiểm chiều ngược, kế hoạch mới không được tự tạo hoạt động trong quá khứ;
+  A8: `--resume` chỉ dùng kết quả `ok` có lời giải và báo cáo checker nguyên vẹn theo SHA-256; `scripts/test_rc3.py`).
+  Bổ sung: với kịch bản `keep_solutions = false`, `--resume` chỉ đòi báo cáo checker nguyên vẹn (lời giải đã bị xoá theo
+  chủ ý), lời giải còn tồn tại thì vẫn phải khớp mã băm; thêm 2 test (14/14).
+- **Bộ đếm chi tiết của JCAR** (`--run` và CSV): `jcar_target_inserted` (đơn mục tiêu từng được chèn), `jcar_target_kept`
+  (JCAR trả lời giải có đơn mục tiêu), `jcar_target_accepted` (ứng viên có đơn mục tiêu được SA chấp nhận),
+  `jcar_pair_insertions`, `jcar_net_served(_accepted)`, `jcar_profit_gain(_accepted)`, `jcar_seconds`.
+- **Hạn chót trong `try_insert_target`** (B6 + Fixed-Time): kiểm ở từng vị trí thử; có test.
+- **`make_report.py`:** kiểm định Wilcoxon giữa các cấu hình của cùng một phương pháp, trên trung bình theo seed của mỗi
+  instance (báo cáo: so với cấu hình đầu tiên; `table_wilcoxon_configs.csv`: mọi cặp).
+- **Dữ liệu:** 12 instance calibration Solomon V3 (`dataset/solomon_v3/calibration`, checksum khớp tệp bàn giao) và kịch
+  bản `scenarios/calibration_nhomB.toml` (7 cấu hình × 12 instance × 10 seed = 840 lần chạy). Benchmark chính thức không
+  dùng để chọn thuật toán.
+- **Kiểm thử:** `make test` đạt (14 test Python, 133 test Rust ở cả debug và release, 21/21 ca đột biến); hồi quy với v1.0
+  không đổi; mặc định (Algorithm 4 nguyên bản) trùng `v1.1-rc2` trên 24/24 lần chạy; checker mới chấp nhận cả 234 lời giải
+  pilot cũ; chạy thử kịch bản calibration với 1 seed: 84/84 lần chạy `ok` (chỉ để kiểm tra quy trình, không dùng để chọn).
+
 ### Đã bỏ
 
 - `src/experiment.rs`, `scripts/run_experiments.py`, `scripts/make_tables.py` (giao thức cũ theo đồng hồ, quét α).
