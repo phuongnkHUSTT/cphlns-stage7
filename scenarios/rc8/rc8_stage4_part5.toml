@@ -1,0 +1,117 @@
+# rc8: PHẦN 5/12 (instance 5) của rc8_stage4, sinh bởi scripts/rc8_stage.py
+# H = 100; Standard seed 6–10 (Full, DAOB, M5, M2, JCAR) + Short seed 1–10 (Full, DAOB, M5, JCAR)
+name = "rc8_stage4_part5"
+description = "RC8 stage 4: Standard seeds 6-10 + Short seeds 1-10"
+budget_mode = "fixed_time"
+time_limit = 1.0
+methods = ["alns"]
+seeds = [1, 2, 3, 4, 5]
+keep_solutions = true
+jobs = 1
+output_dir = "results/rc8_stage4_part5"
+schedule = "scenarios/rc8/rc8_stage4_part5_schedule.csv"
+part_of = "rc8_stage4"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "FULL_std"
+methods = ["full"]
+seeds = [6, 7, 8, 9, 10]
+
+[[configs]]
+label = "DAOB_std"
+alns_branch = 0
+seeds = [6, 7, 8, 9, 10]
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "M5_H100_std"
+alns_branch = 5
+alns_h = 100
+seeds = [6, 7, 8, 9, 10]
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "M2_H100_std"
+alns_branch = 2
+alns_h = 100
+seeds = [6, 7, 8, 9, 10]
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "M4_H100_std"
+alns_branch = 4
+alns_h = 100
+seeds = [6, 7, 8, 9, 10]
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+
+[[configs]]
+label = "FULL_short"
+methods = ["full"]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+time_limit = 0.2
+
+[[configs]]
+label = "DAOB_short"
+alns_branch = 0
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+time_limit = 0.2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "M5_H100_short"
+alns_branch = 5
+alns_h = 100
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+time_limit = 0.2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "M4_H100_short"
+alns_branch = 4
+alns_h = 100
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+time_limit = 0.2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "fba5c3c34b9da61726c294e905dcea4a636a0d2d065b91c1195cb941492e65eb"
