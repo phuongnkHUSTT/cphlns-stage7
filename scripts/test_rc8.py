@@ -298,6 +298,17 @@ sha256 = "{rs.sha256(os.path.join(ROOT, path))}"
         self.assertTrue(any("không cùng tập" in e for e in errs), errs)
 
 
+class FrozenBinaryPin(unittest.TestCase):
+    """Stage 5: verify_results.py từ chối kết quả không chạy bằng bản dịch / checker đã đóng băng."""
+
+    def test_pin(self):
+        sc = {"budget_mode": "fixed_iteration", "keep_solutions": False, "expect_vrp_sha256": "a" * 64, "expect_checker_sha256": "b" * 64}
+        ok = [{"vrp_sha256": "a" * 64, "checker_sha256": "b" * 64, "status": "ok"}]
+        bad = [{"vrp_sha256": "c" * 64, "checker_sha256": "b" * 64, "status": "ok"}]
+        self.assertEqual([e for e in verify_results.rc8_checks(sc, "/nonexistent", ok, ["j"]) if "đóng băng" in e], [])
+        self.assertTrue(any("đóng băng" in e for e in verify_results.rc8_checks(sc, "/nonexistent", bad, ["j"])))
+
+
 class SelectorsRequireVerifiedData(unittest.TestCase):
     """Nghiệm thu v1.2.1: bộ chọn từ chối dữ liệu chưa nghiệm thu hoặc thiếu instance/seed."""
 

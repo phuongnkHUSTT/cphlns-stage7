@@ -1,0 +1,97 @@
+# Stage 5: đánh giá chính thức trên 30 instance test (đặc tả Stage 5 v1.0). CHỈ chạy sau biên bản đóng băng và khi đã có
+# scenarios/stage5/ (sinh bằng scripts/stage5.py từ dataset/solomon_v3/test/SHA256SUMS.txt) đã commit.
+# Mỗi phần = một instance, một runner, một tiến trình, lịch khối định trước; bản dịch và checker phải trùng SHA-256 đóng băng.
+name: stage5
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: "Thí nghiệm"
+        required: true
+        type: choice
+        options: [stage5_std, stage5_short, stage5_greedy]
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    if: inputs.experiment != 'stage5_greedy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ghim trình biên dịch đóng băng (rustc 1.100.1)
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
+      - name: Chạy phần ${{ matrix.part }}
+        run: python3 scripts/run_scenario.py scenarios/stage5/${{ inputs.experiment }}_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
+      - name: Nghiệm thu phần ${{ matrix.part }}
+        if: always()
+        run: python3 scripts/verify_results.py scenarios/stage5/${{ inputs.experiment }}_part${{ matrix.part }}.toml results/${{ inputs.experiment }}_part${{ matrix.part }} | tee results/${{ inputs.experiment }}_part${{ matrix.part }}/verify.log
+      - name: Gom log
+        if: always()
+        run: |
+          cp run_part${{ matrix.part }}.log results/${{ inputs.experiment }}_part${{ matrix.part }}/ || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo; rustc --version) > results/${{ inputs.experiment }}_part${{ matrix.part }}/may.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.experiment }}-part${{ matrix.part }}
+          path: results/${{ inputs.experiment }}_part${{ matrix.part }}/
+          retention-days: 7
+
+  merge:
+    if: inputs.experiment != 'stage5_greedy' && always()
+    needs: run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.experiment }}-part*
+          path: parts
+      - name: Ghép 30 phần
+        run: python3 scripts/merge_results.py scenarios/stage5/${{ inputs.experiment }}.toml results/${{ inputs.experiment }} $(for k in $(seq 1 30); do echo parts/${{ inputs.experiment }}-part$k; done)
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/stage5/${{ inputs.experiment }}.toml results/${{ inputs.experiment }} | tee results/${{ inputs.experiment }}/verify.log
+      - name: Gom log
+        if: always()
+        run: for k in $(seq 1 30); do cp parts/${{ inputs.experiment }}-part$k/run_part$k.log results/${{ inputs.experiment }}/ 2>/dev/null || true; cp parts/${{ inputs.experiment }}-part$k/may.txt results/${{ inputs.experiment }}/may_part$k.txt 2>/dev/null || true; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.experiment }}-final-${{ github.run_number }}
+          path: results/${{ inputs.experiment }}/
+          retention-days: 90
+
+  greedy:
+    if: inputs.experiment == 'stage5_greedy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ghim trình biên dịch đóng băng (rustc 1.100.1)
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
+      - name: Chạy
+        run: python3 scripts/run_scenario.py scenarios/stage5/stage5_greedy.toml 2>&1 | tee run.log
+      - name: Nghiệm thu
+        run: python3 scripts/verify_results.py scenarios/stage5/stage5_greedy.toml results/stage5_greedy | tee results/stage5_greedy/verify.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage5_greedy-final-${{ github.run_number }}
+          path: results/stage5_greedy/
+          retention-days: 90

@@ -234,6 +234,12 @@ def rc8_checks(sc, out_dir, rows, ids):
                 errors.append(f"{jid}: {k} = {r.get(k)} (phải bằng 0; lỗi bất biến cần điều tra)")
         if r.get("br_attempts", "") != "" and _num(r, "br_attempts") != _num(r, "br_outcomes"):
             errors.append(f"{jid}: br_attempts ≠ br_outcomes (kế toán nhánh sai)")
+    # Stage 5: bản dịch và checker phải đúng bản đã đóng băng (ghim trong kịch bản)
+    for key, col in (("expect_vrp_sha256", "vrp_sha256"), ("expect_checker_sha256", "checker_sha256")):
+        if sc.get(key):
+            bad = sorted({r.get(col, "") for r in rows if r.get(col, "") != sc[key]})
+            if bad:
+                errors.append(f"{col} khác bản đóng băng {sc[key][:12]}…: {[b[:12] for b in bad]}")
     # lịch khối
     if sc.get("schedule"):
         sched_path = os.path.join(rs.ROOT, sc["schedule"])
