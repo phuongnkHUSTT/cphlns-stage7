@@ -1,6 +1,8 @@
 # Stage 5: đánh giá chính thức trên 30 instance test (đặc tả Stage 5 v1.0). CHỈ chạy sau biên bản đóng băng và khi đã có
 # scenarios/stage5/ (sinh bằng scripts/stage5.py từ dataset/solomon_v3/test/SHA256SUMS.txt) đã commit.
 # Mỗi phần = một instance, một runner, một tiến trình, lịch khối định trước; bản dịch và checker phải trùng SHA-256 đóng băng.
+# Thứ tự chạy: stage5_greedy → stage5_short → stage5_std (Claude ước lượng phút của stage5_std từ số lần họp của từng instance trước khi chạy).
+# Commit kịch bản Stage 5 ghi "[skip ci]" để không chạy lại rc8-tests (bản dịch đã được ghim và kiểm SHA-256 ở mọi lần chạy).
 name: stage5
 
 on:
@@ -31,6 +33,14 @@ jobs:
           fetch-depth: 0
       - name: Ghim trình biên dịch đóng băng (rustc 1.100.1)
         run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
+      - name: Bộ nhớ đệm bản dịch (cùng rustc, cùng mã nguồn; SHA-256 bản dịch vẫn được kiểm ở bước nghiệm thu)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: stage5-${{ runner.os }}-rustc1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'src/**') }}
       - name: Chạy phần ${{ matrix.part }}
         run: python3 scripts/run_scenario.py scenarios/stage5/${{ inputs.experiment }}_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
       - name: Nghiệm thu phần ${{ matrix.part }}
@@ -85,6 +95,14 @@ jobs:
           fetch-depth: 0
       - name: Ghim trình biên dịch đóng băng (rustc 1.100.1)
         run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
+      - name: Bộ nhớ đệm bản dịch (cùng rustc, cùng mã nguồn; SHA-256 bản dịch vẫn được kiểm ở bước nghiệm thu)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: stage5-${{ runner.os }}-rustc1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'src/**') }}
       - name: Chạy
         run: python3 scripts/run_scenario.py scenarios/stage5/stage5_greedy.toml 2>&1 | tee run.log
       - name: Nghiệm thu
