@@ -10,6 +10,7 @@ keep_solutions = true
 jobs = 1
 output_dir = "results/rc8_stage2_part6"
 schedule = "scenarios/rc8/rc8_stage2_part6_schedule.csv"
+part_of = "rc8_stage2"
 
 [params]
 gamma = 0.25

@@ -65,8 +65,8 @@ jobs:
       - name: Tổng hợp nhánh
         if: always()
         run: python3 scripts/rc8_report.py results/${{ inputs.stage }} | tee results/${{ inputs.stage }}/nhanh.md || true
+      # Chỉ chọn cấu hình ALNS / H khi nghiệm thu (bước trên) thành công: không đặt `if: always()` ở đây.
       - name: Bước tiếp theo (chỉ để xem; Claude sinh lại và đối chiếu trước khi commit)
-        if: always()
         run: |
           if [ "${{ inputs.stage }}" = "rc8_stage2" ]; then python3 scripts/rc8_stage.py stage3 results/rc8_stage2 | tee results/rc8_stage2/chon_alns.log; cp scenarios/rc8/alns_selected.* results/rc8_stage2/ || true; fi
           if [ "${{ inputs.stage }}" = "rc8_stage3" ]; then python3 scripts/select_h.py results/rc8_stage3 results/rc8_stage3/chon_H.md; fi

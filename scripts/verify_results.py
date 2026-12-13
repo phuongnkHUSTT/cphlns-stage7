@@ -9,6 +9,9 @@ rc8 (đặc tả RC8 v1.2.1): thêm các kiểm tra
 - bất biến: `policy_violations`, `br_completion_failed`, `br_invariant_failed`, `br_policy_violations` phải bằng 0; bộ đếm nhánh
   khớp nhau (`br_attempts = br_outcomes`);
 - chạy theo khối (`schedule`): lịch khớp tệp đã commit; mọi lần chạy của một khối trên cùng runner/job;
+- toàn vẹn (rc8, nghiệm thu v1.2.1): mỗi dòng CSV khớp dòng JSONL tương ứng; mọi số đo trong `summary` của lời giải (đã khoá
+  SHA-256) có mặt trong CSV và bằng nhau; lợi nhuận, doanh thu, chi phí khớp giá trị checker tính lại; tham số (`cfg_*`, lệnh chạy,
+  tham số in lại trong `summary`) khớp kịch bản; đủ bộ đếm bắt buộc (`REQUIRED`, và mọi trường `br_` với ALNS);
 - overrun (fixed_time, Mục 12.5): o = thời gian lần họp − τ. Tỉ lệ epoch có o > 1 ms và P99(o) tính trên toàn bộ epoch của mỗi
   (cấu hình, phương pháp); max(o) theo từng lần chạy. Ngưỡng lấy từ bảng `[overrun]` của kịch bản (`rate_1ms_max`,
   `p99_frac_max`, `max_frac_max`, phân số của τ); chưa có bảng này thì chỉ in số đo. Vượt max(o) → liệt kê khối cần chạy lại
@@ -67,6 +70,7 @@ def main(scenario, out_dir):
         errors.append(f"git revision không thống nhất hoặc có thay đổi chưa commit: {sorted(map(str, revs))}")
     if checkers != {checker_now}:
         errors.append(f"checker đã dùng {sorted(map(str, checkers))} khác checker của kho mã hiện tại {checker_now}")
+    errors += integrity_checks(sc, out_dir, rows, ids, {rs.job_id(*g): g for g in grid})
     errors += rc8_checks(sc, out_dir, rows, ids)
     if errors:
         for e in errors[:100]:
@@ -76,6 +80,134 @@ def main(scenario, out_dir):
     print(f"PASS: {len(expected)}/{len(expected)} lần chạy đúng kịch bản, checker đạt, lời giải và báo cáo khớp SHA-256; "
           f"git {next(iter(revs))}; {len(bins)} bản dịch vrp")
     return 0
+
+
+# Bộ đếm bắt buộc trong mọi dòng (rc8); với `method = alns` còn bắt buộc mọi trường `br_` mà bản dịch rc8 in ra.
+REQUIRED = ["profit", "value", "cost", "accepted", "rejected", "iterations", "search_iterations", "candidates", "accepted_candidates",
+            "new_best_candidates", "policy_violations", "commitment_violations", "jcar", "jcar_success", "jcar_pool", "jcar_removed",
+            "jcar_removed_commit", "jcar_removed_new", "alns_branch", "alns_h", "overrun_epochs_1ms", "search_seconds",
+            "regular_search_iterations", "br_attempts", "br_outcomes", "br_completion_failed", "br_invariant_failed", "br_rate",
+            "br_time_share"]
+# Tham số kịch bản → khoá in lại trong `summary` của bản dịch (để đối chiếu với lời giải đã khoá SHA-256).
+ECHO = {"gamma": "gamma", "n_jcar": "n_jcar", "n_anc": "n_anc", "max_iterations": "max_iterations", "time_limit": "time_limit",
+        "jcar_mode": "jcar_mode", "par_exp": "par_exp", "alns_rho": "alns_rho", "alns_segment": "alns_segment", "alns_eta": "alns_eta",
+        "alns_delta": "alns_delta", "alns_meta": "alns_meta", "alns_branch": "alns_branch", "alns_h": "alns_h", "sa": "sa"}
+SUMMARY_SKIP = {"instance", "seed", "method", "status"}
+
+
+def _same(a, b, tol=1e-9):
+    """So một ô CSV (chuỗi) với giá trị gốc (JSON). Số so theo sai số tương đối `tol`; còn lại so chuỗi như csv.DictWriter ghi."""
+    if isinstance(b, bool) or b is None or isinstance(b, (str, list, dict)):
+        return a == ("" if b is None else str(b))
+    try:
+        x = float(a)
+    except (TypeError, ValueError):
+        return False
+    return abs(x - float(b)) <= tol * max(1.0, abs(float(b)))
+
+
+def _echo_value(k, v):
+    if k == "alns_meta":
+        return bool(int(v))
+    if k == "sa":
+        return bool(int(v))
+    return v
+
+
+def integrity_checks(sc, out_dir, rows, ids, grid_of):
+    errors = []
+    jsonl = os.path.join(out_dir, "results.jsonl")
+    if not os.path.exists(jsonl):
+        return ["thiếu results.jsonl"]
+    raw = {}
+    with open(jsonl) as f:
+        for line in f:
+            r = json.loads(line)
+            raw[r.get("_job")] = r
+    if set(raw) != set(ids):
+        errors.append(f"results.csv và results.jsonl không cùng tập lần chạy ({len(set(ids) ^ set(raw))} khác biệt)")
+    for jid, r in zip(ids, rows):
+        j = raw.get(jid)
+        if j is None:
+            continue
+        for k, v in j.items():
+            if k in ("_job", "_key"):
+                continue
+            if k not in r:
+                errors.append(f"{jid}: cột {k} có trong JSONL nhưng thiếu trong CSV")
+            elif not _same(r[k], v):
+                errors.append(f"{jid}: {k} trong CSV ({r[k]}) khác JSONL ({v})")
+        for k in r:
+            if k not in j and r[k] not in ("", None):
+                errors.append(f"{jid}: cột {k} có giá trị trong CSV nhưng không có trong JSONL")
+        if r["status"] != "ok":
+            continue
+        # tham số so với kịch bản
+        g = grid_of.get(jid)
+        if g is not None:
+            cfg, inst, method, seed = g
+            want = [f"method={method}", f"seed={seed}"] + [f"{flag}={cfg[k]}" for k, flag in rs.PARAM_KEYS.items() if k in cfg]
+            toks = str(j.get("command", "")).split()
+            got = [t for t in toks if not t.startswith("out=") and t != "--run" and not t.endswith(".json")]
+            if got != want:
+                errors.append(f"{jid}: lệnh chạy {got} khác kịch bản {want}")
+            for k in rs.PARAM_KEYS:
+                if k in cfg and not _same(r.get(f"cfg_{k}", ""), cfg[k]):
+                    errors.append(f"{jid}: cfg_{k} = {r.get(f'cfg_{k}')} khác kịch bản ({cfg[k]})")
+        # summary trong lời giải (khoá SHA-256) so với CSV
+        try:
+            summ = _load(os.path.join(out_dir, "solutions", jid + ".json"))["summary"]
+        except (OSError, ValueError, KeyError):
+            if sc.get("keep_solutions", True):
+                errors.append(f"{jid}: không đọc được summary của lời giải")
+            summ = None
+        if summ is not None:
+            for k, v in summ.items():
+                if k in SUMMARY_SKIP:
+                    continue
+                if k not in r:
+                    errors.append(f"{jid}: thiếu cột {k} (có trong lời giải)")
+                elif not _same(r[k], v):
+                    errors.append(f"{jid}: {k} trong CSV ({r[k]}) khác lời giải ({v})")
+            if g is not None:
+                cfg = g[0]
+                for k, ek in ECHO.items():
+                    if k in cfg and ek in summ and not _echo_ok(summ[ek], _echo_value(k, cfg[k])):
+                        errors.append(f"{jid}: tham số {ek} trong lời giải ({summ[ek]}) khác kịch bản ({cfg[k]})")
+        # giá trị checker tính lại
+        try:
+            rec = _load(os.path.join(out_dir, "checks", jid + ".json"))["recomputed"]
+            for k in ("profit", "value", "cost"):
+                if k not in rec or not _same(r.get(k, ""), rec[k], tol=1e-6):
+                    errors.append(f"{jid}: {k} trong CSV ({r.get(k)}) khác giá trị checker tính lại ({rec.get(k)})")
+        except (OSError, ValueError, KeyError):
+            errors.append(f"{jid}: không đọc được giá trị checker tính lại")
+        # bộ đếm bắt buộc
+        # bản dịch rc8 (summary có `alns_branch`): đủ REQUIRED và mọi `br_` (ALNS); kết quả cũ (rc7.1): đủ các số đo cơ bản
+        rc8 = summ is None or "alns_branch" in summ
+        need = (list(REQUIRED) if rc8 else REQUIRED[:10]) + ([k for k in (summ or {}) if k.startswith("br_")] if method_is_alns(r) else [])
+        for k in need:
+            if r.get(k, "") in ("", None):
+                errors.append(f"{jid}: thiếu bộ đếm bắt buộc {k}")
+    return errors
+
+
+def _load(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def _echo_ok(v, exp):
+    if isinstance(exp, bool) or isinstance(v, bool):
+        return v == exp
+    try:
+        return v is not None and abs(float(v) - float(exp)) <= 1e-9 * max(1.0, abs(float(exp)))
+    except (TypeError, ValueError):
+        return False
+
+
+def method_is_alns(r):
+    return r.get("method") == "alns"
 
 
 def _num(r, k):
@@ -138,6 +270,8 @@ def rc8_checks(sc, out_dir, rows, ids):
             rate = sum(x > 1e-3 for x in o) / max(1, len(o))
             p99 = percentile(o, 0.99)
             print(f"  {cfg}/{m} τ={tau}: {100 * rate:.2f}% | {1e3 * p99:.2f} | {1e3 * max(o or [0]):.2f} | {len(o)}")
+            if sc.get("part_of"):
+                continue  # ngưỡng tổng hợp chỉ áp dụng khi đã ghép đủ các phần (Mục 12.5)
             if "rate_1ms_max" in thr and rate > thr["rate_1ms_max"]:
                 errors.append(f"DỪNG NGHIỆM THU: {cfg}/{m}: tỉ lệ epoch overrun > 1 ms = {100 * rate:.2f}% vượt {100 * thr['rate_1ms_max']:.2f}%")
                 stop = True
@@ -146,6 +280,8 @@ def rc8_checks(sc, out_dir, rows, ids):
                 stop = True
         if not thr:
             print("  (chưa có bảng [overrun] trong kịch bản: chỉ in số đo, chưa áp ngưỡng)")
+        elif sc.get("part_of"):
+            print(f"  (một phần của {sc['part_of']}: ngưỡng tổng hợp tỉ lệ > 1 ms và P99 áp dụng khi ghép đủ các phần; ở đây chỉ kiểm max)")
         if "max_frac_max" in thr:
             reruns = {}
             log = os.path.join(out_dir, "rerun", "log.json")

@@ -85,8 +85,13 @@ def budget_means(rows, budget, h, seeds, methods, errors):
     return mean, insts
 
 
-def main(h, st3, st4, out=None):
+def main(h, st3, st4, out=None, verify=True):
     h = int(h)
+    if verify:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import rc8_stage
+        rc8_stage.require_verified(os.path.join(rc8_stage.OUT, "rc8_stage3.toml"), st3)
+        rc8_stage.require_verified(os.path.join(rc8_stage.OUT, "rc8_stage4.toml"), st4)
     rows = load([st3, st4])
     errors = []
     std_methods = ["FULL", "DAOB", "M5", "M2", "M4"]

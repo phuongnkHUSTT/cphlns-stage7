@@ -175,7 +175,19 @@ sinh bằng `rc8_stage.py stage2` từ calibration ALNS rc7.1 (top-3: ρ 0,2/η 
 τ_short = 0,2 s, τ_standard = 1,0 s (pilot rc7.1, quy tắc định trước); bảng `[overrun]` chính thức: tỉ lệ lần họp vượt 1 ms ≤ 1%,
 P99 ≤ 0,05·τ (theo cấu hình–phương pháp), max ≤ 0,25·τ (theo lần chạy). Hồ sơ truy xuất rc7.1: `docs/ho_so/`.
 
-Kiểm tra trên máy Claude: 168 test Rust (debug và release), `test_rc3.py`, `test_rc8.py` (7), đột biến checker. Hồi quy:
+**Gia cố theo nghiệm thu mã RC8** (chỉ script và workflow; mã Rust không đổi):
+1. Bộ chọn (`rc8_stage.py stage2/stage3`, `select_h.py`, `select_architecture.py`) chỉ chạy trên kết quả đã nghiệm thu với đúng
+   kịch bản (`require_verified` gọi `verify_results.py`), và kiểm đúng 12 instance × đúng tập seed × đủ cấu hình (`require_grid`;
+   `select_h` đòi đúng seed 1–5). Dữ liệu một instance hoặc một seed bị từ chối.
+2. `verify_results.py` thêm kiểm tra toàn vẹn: CSV ↔ JSONL từng ô; CSV ↔ `summary` của lời giải (đã khoá SHA-256) từng số đo;
+   profit/value/cost ↔ giá trị checker tính lại; tham số (`cfg_*`, lệnh chạy, tham số in lại trong lời giải) ↔ kịch bản; đủ bộ đếm
+   bắt buộc (mọi `br_` với ALNS). Test đột biến trong `test_rc8.py`: lợi nhuận +100 000 (sửa nhất quán CSV và JSONL), đổi ρ, xoá
+   bộ đếm, CSV lệch JSONL, thiếu dòng JSONL: đều bị bắt.
+3. Ngưỡng overrun tổng hợp (tỉ lệ > 1 ms, P99) chỉ áp dụng khi ghép đủ 12 phần; kịch bản phần có `part_of` và chỉ bị kiểm max(o)
+   cùng mọi điều kiện khả thi. `smoke_rc8_ft` có bảng `[overrun]` chính thức.
+4. `rc8_stage.yml`: bước chọn cấu hình ALNS / H chỉ chạy khi nghiệm thu thành công (bỏ `if: always()`); log vẫn luôn được lưu.
+
+Kiểm tra trên máy Claude: 168 test Rust (debug và release), `test_rc3.py`, `test_rc8.py` (13), đột biến checker. Hồi quy:
 ALNS Off trùng rc7.1 36/36 (N = 1 000, tham số Li; so tóm tắt, mọi epoch, mọi kế hoạch công bố, lời giải cuối); cấu hình ALNS khác
 (ρ = 0,3, η = 0,2, meta tắt, N = 300) trùng 36/36; dấu vân tay rc5 36/36; rc6 27/27; CP-HLNS M2/M4/M5 và policy trùng rc7.1.
 

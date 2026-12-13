@@ -27,6 +27,7 @@ from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_schedule  # noqa: E402
 import run_scenario as rs  # noqa: E402
+import verify_results  # noqa: E402
 
 ROOT = rs.ROOT
 OUT = os.path.join(ROOT, "scenarios", "rc8")
@@ -57,7 +58,7 @@ def write_scenario(name, desc, configs, insts, time_limit, comment):
     def text(nm, out_dir, sched, inst_list, note):
         lines = [f"# {note}", f"# {comment}", f'name = "{nm}"', f'description = "{desc}"', 'budget_mode = "fixed_time"',
                  f"time_limit = {time_limit}", 'methods = ["alns"]', "seeds = [1, 2, 3, 4, 5]", "keep_solutions = true", "jobs = 1",
-                 f'output_dir = "{out_dir}"', f'schedule = "{sched}"', "", "[params]"]
+                 f'output_dir = "{out_dir}"', f'schedule = "{sched}"'] + ([f'part_of = "{name}"'] if nm != name else []) + ["", "[params]"]
         lines += [f"{k} = {fmt(v)}" for k, v in BASE.items()]
         lines += ["", "[overrun]"] + [f"{k} = {v}" for k, v in OVERRUN.items()]
         for c in configs:
@@ -81,6 +82,37 @@ def write_scenario(name, desc, configs, insts, time_limit, comment):
     return full, n
 
 
+def require_verified(scenario, res_dir):
+    """Chỉ chọn trên kết quả ĐÃ NGHIỆM THU: verify_results.py phải PASS với đúng kịch bản (đủ đúng lưới instance × seed × cấu hình,
+    checker đạt, toàn vẹn CSV/JSONL/lời giải, tham số khớp). Trả các dòng kết quả."""
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = verify_results.main(scenario, res_dir)
+    if code != 0:
+        print(buf.getvalue()[-3000:])
+        sys.exit(f"KHÔNG CHỌN: {res_dir} chưa nghiệm thu được với {os.path.relpath(scenario, ROOT)}")
+    with open(os.path.join(res_dir, "results.csv")) as f:
+        return list(csv.DictReader(f))
+
+
+def require_grid(rows, labels, n_inst=12, seeds=(1, 2, 3, 4, 5)):
+    """Mỗi nhãn phải có đúng n_inst instance × đúng tập seed, mỗi ô đúng một lần chạy ok."""
+    cells = defaultdict(list)
+    for r in rows:
+        if r["config"] in labels:
+            cells[(r["config"], r["instance"])].append(int(r["seed"]))
+    insts = sorted({i for _, i in cells})
+    if len(insts) != n_inst:
+        sys.exit(f"KHÔNG CHỌN: cần {n_inst} instance, có {len(insts)}")
+    for c in labels:
+        for i in insts:
+            got = sorted(cells.get((c, i), []))
+            if got != sorted(seeds):
+                sys.exit(f"KHÔNG CHỌN: {c} trên {i} có seed {got}, cần {sorted(seeds)}")
+
+
 def mean_rpd(rows, labels):
     """MeanRPD (%) của từng nhãn, tham chiếu = trung bình theo seed tốt nhất trong `labels` ở mỗi instance. Dừng nếu tham chiếu ≤ 0."""
     prof = defaultdict(list)
@@ -102,8 +134,12 @@ def mean_rpd(rows, labels):
 
 
 def stage2(calib_dir, tau_short, tau_std):
-    rows = [r for r in csv.DictReader(open(os.path.join(calib_dir, "results.csv")))]
-    order = list(dict.fromkeys(r["config"] for r in rows))
+    calib = os.path.join(ROOT, "scenarios", "calibration_alns.toml")
+    rows = require_verified(calib, calib_dir)
+    order = [c["label"] for c in rs.load_scenario(calib)["configs"]]
+    if len(order) != 12 or set(order) != {r["config"] for r in rows}:
+        sys.exit("KHÔNG CHỌN: kết quả calibration không đúng 12 cấu hình của kịch bản")
+    require_grid(rows, order)
     params = {}
     for r in rows:
         params[r["config"]] = {k: float(r[f"cfg_{k}"]) if "." in r[f"cfg_{k}"] else int(r[f"cfg_{k}"]) for k in KEYS}
@@ -132,7 +168,8 @@ def stage2(calib_dir, tau_short, tau_std):
 
 def stage3(stage2_dir):
     top = json.load(open(os.path.join(OUT, "top3.json")))
-    rows = list(csv.DictReader(open(os.path.join(stage2_dir, "results.csv"))))
+    rows = require_verified(os.path.join(OUT, "rc8_stage2.toml"), stage2_dir)
+    require_grid(rows, [f"T{k}_{b}" for k in (1, 2, 3) for b in ("short", "std")])
     selected = {"tau_short": top["tau_short"], "tau_standard": top["tau_standard"]}
     lines = ["# RC8 giai đoạn 2: chọn cấu hình ALNS theo fixed-time (MeanRPD nhỏ nhất trong từng ngân sách)", ""]
     for bud in ("short", "std"):

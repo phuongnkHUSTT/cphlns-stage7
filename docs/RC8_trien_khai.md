@@ -39,7 +39,10 @@ và số lần rút RNG như rc7.1 (hồi quy: dấu vân tay rc5 36/36, rc6 27/
    Ba nhóm lồng nhau `cand ⊇ acc ⊇ best`, mỗi nhóm tách `tk` (giữ `j*`) / `nt`.
 7. **Overrun** (Mục 12.5): `o = seconds − τ` của từng epoch (seconds gồm khởi tạo và tìm kiếm). `verify_results.py` in tỉ lệ
    `o > 1 ms`, P99 và max theo (cấu hình, phương pháp, τ) trên toàn bộ epoch, và áp ngưỡng khi kịch bản có bảng `[overrun]`.
-8. **Tham chiếu hồi quy ALNS** `regress/rc71_alns_reference.csv`: 36 lần chạy bằng bản dịch rc7.1 `14ea2aa` trên máy Claude
+8. **Nghiệm thu kết quả** (`verify_results.py`): ngoài đủ lưới, checker và SHA-256, còn đối chiếu từng ô CSV với JSONL, từng số đo
+   CSV với `summary` trong lời giải (đã khoá SHA-256), profit/value/cost với giá trị checker tính lại, tham số với kịch bản, và đủ
+   bộ đếm bắt buộc. Mọi bộ chọn (`rc8_stage.py`, `select_h.py`, `select_architecture.py`) chỉ chạy trên kết quả đã PASS.
+9. **Tham chiếu hồi quy ALNS** `regress/rc71_alns_reference.csv`: 36 lần chạy bằng bản dịch rc7.1 `14ea2aa` trên máy Claude
    (kết quả tất định nên dùng được trên mọi máy); so sánh bằng `compare_reference.py`.
 
 ## 3. Kiểm thử T01–T32
@@ -61,7 +64,7 @@ và số lần rút RNG như rc7.1 (hồi quy: dấu vân tay rc5 36/36, rc6 27/
 | T19 | kiểm thử khoá thực thi và `departure_shift` sẵn có (không đổi) |
 | T20, T31 | `check_branch_counters` (gọi trong T02, T12, T18) |
 | T21 | `test_rc8.py: Cli` |
-| T22 | `test_rc8.py: SelectArchitecture.test_refuses_incomplete_or_invalid_data`, `SelectH.test_missing_seed_is_rejected`; `verify_results.py`, `decision_table.py` (rc7.1) |
+| T22 | `test_rc8.py: SelectArchitecture.test_refuses_incomplete_or_invalid_data`, `SelectH.test_missing_seed_is_rejected`, `SelectorsRequireVerifiedData`, `VerifierMutations` (5 đột biến) |
 | T23 | `alns::counters_account_for_every_iteration` (meta tắt) cùng T01 |
 | T24 | `alns::unprotected_cores_have_no_protection_activity` |
 | T25 | `alns::m2_and_m4_coincide_before_protection_is_needed` |

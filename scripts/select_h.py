@@ -29,6 +29,7 @@ def decide(rows):
             continue
         if r["status"] != "ok" or str(r.get("check_errors", "0")) not in ("0", "0.0"):
             raise SystemExit(f"LỖI: {r['config']} {r['instance']} s{r['seed']} chưa đạt")
+        r = dict(r, seed=str(r["seed"]))
         if r["seed"] in prof[(r["config"], r["instance"])]:
             raise SystemExit(f"LỖI: trùng {r['config']} {r['instance']} s{r['seed']}")
         prof[(r["config"], r["instance"])][r["seed"]] = float(r["profit"])
@@ -42,6 +43,8 @@ def decide(rows):
             if not s:
                 raise SystemExit(f"LỖI: thiếu {c} trên {i}")
             seeds = seeds or s
+            if s != {"1", "2", "3", "4", "5"}:
+                raise SystemExit(f"LỖI: {c} {i} có tập seed {sorted(s)}, cần đúng seed 1–5")
             if s != seeds:
                 raise SystemExit(f"LỖI: {c} {i} có tập seed {sorted(s)} khác {sorted(seeds)}")
     mean = {(c, i): statistics.mean(prof[(c, i)].values()) for c in labels for i in insts}
@@ -55,8 +58,14 @@ def decide(rows):
     return h, {"mean_rpd": rpd, "avg": avg, "seeds": sorted(seeds, key=int), "instances": len(insts)}
 
 
-def main(res_dir, out=None):
-    rows = list(csv.DictReader(open(os.path.join(res_dir, "results.csv"))))
+def main(res_dir, out=None, verify=True):
+    if verify:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import rc8_stage
+        rows = rc8_stage.require_verified(os.path.join(rc8_stage.OUT, "rc8_stage3.toml"), res_dir)
+    else:
+        with open(os.path.join(res_dir, "results.csv")) as f:
+            rows = list(csv.DictReader(f))
     h, info = decide(rows)
     if h is None:
         print(f"KHÔNG CHỐT H: {info['reason']}")

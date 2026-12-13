@@ -11,6 +11,12 @@ jobs = 1
 output_dir = "results/smoke_rc8_ft"
 schedule = "scenarios/smoke_rc8_ft_schedule.csv"
 
+# ngưỡng overrun chính thức (Mục 12.5), như các giai đoạn RC8
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
 [params]
 gamma = 0.25
 n_jcar = 27
