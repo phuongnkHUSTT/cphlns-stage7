@@ -1,0 +1,20 @@
+{
+ "tau_short": 0.2,
+ "tau_standard": 1.0,
+ "short": {
+  "rank": 2,
+  "alns_rho": 0.3,
+  "alns_segment": 100,
+  "alns_eta": 0.2,
+  "alns_delta": 100,
+  "alns_meta": 0
+ },
+ "standard": {
+  "rank": 3,
+  "alns_rho": 0.3,
+  "alns_segment": 100,
+  "alns_eta": 0.8,
+  "alns_delta": 100,
+  "alns_meta": 1
+ }
+}
