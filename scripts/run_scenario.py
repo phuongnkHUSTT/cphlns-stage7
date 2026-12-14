@@ -11,7 +11,8 @@ Bộ chạy:
   5. ghi `results.csv` (mọi lần chạy, kể cả lần lỗi, có cột `status`), `manifest.json` và log; không bỏ lần chạy nào.
 
 Tuỳ chọn: `--resume` (chỉ bỏ qua lần chạy ok có lời giải và báo cáo checker nguyên vẹn), `--jobs N` (ghi đè số tiến trình song song;
-ở chế độ fixed_time luôn bị giới hạn bởi số lõi vật lý), `--allow-dirty` (chỉ để thử; mọi dòng CSV bị đánh dấu).
+ở chế độ fixed_time luôn bị giới hạn bởi số lõi vật lý), `--allow-dirty` (chỉ để thử; mọi dòng CSV bị đánh dấu),
+`--vrp-bin <tệp>` (dùng bản dịch có sẵn, không gọi Cargo; SHA-256 ghim trong kịch bản được kiểm trước khi chạy).
 
 Định dạng kịch bản: xem `scenarios/README.md`.
 """
@@ -186,10 +187,26 @@ def check_preconditions(sc, args):
         actual = sha256(p)
         if actual != inst["sha256"]:
             die(f"tệp {inst['path']} sai checksum: {actual} khác {inst['sha256']}")
-    build = subprocess.run(["cargo", "build", "--release", "--locked"], cwd=ROOT, capture_output=True, text=True)
-    if build.returncode != 0:
-        die("biên dịch thất bại:\n" + build.stderr[-3000:])
+    global BIN
+    if getattr(args, "vrp_bin", None):
+        # Stage 5 v1.1.2: dùng bản dịch có sẵn (từ job preflight); KHÔNG gọi Cargo.
+        BIN = os.path.abspath(args.vrp_bin)
+        if not (os.path.isfile(BIN) and os.access(BIN, os.X_OK)):
+            die(f"--vrp-bin {args.vrp_bin}: không có tệp thực thi")
+    else:
+        build = subprocess.run(["cargo", "build", "--release", "--locked"], cwd=ROOT, capture_output=True, text=True)
+        if build.returncode != 0:
+            die("biên dịch thất bại:\n" + build.stderr[-3000:])
+    check_pins(sc)
     return rev
+
+
+def check_pins(sc):
+    """Stage 5 v1.1.2: kịch bản ghim SHA-256 của bản dịch và checker thì kiểm NGAY trước khi chạy; sai là dừng, không tự cập nhật."""
+    for key, path in (("expect_vrp_sha256", BIN), ("expect_checker_sha256", CHECKER)):
+        if sc.get(key) and sha256(path) != sc[key]:
+            die(f"SHA-256 của {os.path.relpath(path, ROOT) if path.startswith(ROOT) else path} là {sha256(path)}, khác giá trị đóng băng "
+                f"{sc[key]} ({key}). Dừng, không chạy; không được sửa giá trị đóng băng.")
 
 
 def job_key(sc, cfg, inst, method, seed, rev, checker_hash, bin_hash):
@@ -295,6 +312,7 @@ def main():
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--jobs", type=int)
     ap.add_argument("--allow-dirty", action="store_true")
+    ap.add_argument("--vrp-bin", help="dùng bản dịch có sẵn, không gọi Cargo (Stage 5: bản dịch của job preflight)")
     args = ap.parse_args()
 
     sc = load_scenario(args.scenario)

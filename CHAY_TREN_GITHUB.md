@@ -30,3 +30,31 @@ thư mục `scenarios/rc8/` của repo, Commit, Push, rồi mới chạy. Nếu 
 sửa mã hay kịch bản; không chạy lại khi chưa có hướng dẫn.
 
 Không đưa vào commit thư mục `dataset/_review_p1/` hay các tệp chỉ đổi quyền (mode) mà GitHub Desktop có thể hiện.
+
+## Stage 5 (v1.1.2): workflow `stage5`
+
+Actions → **stage5** → Run workflow. Các ô:
+
+| Ô | Giá trị |
+|---|---|
+| Chế độ | `smoke` (chạy thử, 3 instance calibration) hoặc `production` (chính thức, chỉ sau khi ký biên bản) |
+| Thí nghiệm | `greedy`, `short`, `std`, `report` — chạy đúng thứ tự này |
+| Phần cần chạy | `all` (mặc định); hoặc `1-15` rồi `16-30` nếu cần chia theo hạn mức phút |
+| Run ID các lần bấm trước | để trống; điền khi ghép nhóm phần (`16-30` điền run ID của lần `1-15`) hoặc khi `report` (`<greedy>,<short>,<std>`) |
+| Chạy lại khối / run gốc / lý do | để trống; chỉ điền khi Claude hướng dẫn (overrun hoặc lỗi hạ tầng) |
+
+Run ID là dãy số cuối đường dẫn của lần chạy (`…/actions/runs/<run ID>`).
+
+**Smoke (tài khoản thầy):** greedy → short → std → report (mỗi lần chọn `smoke`); report điền `<run ID greedy>,<run ID short>,<run ID std>`.
+Gửi artifact `stage5_smoke_greedy`, `stage5_smoke_short-final-…`, `stage5_smoke_std-final-…`, `stage5_smoke-report-…` và `vrp-frozen`.
+
+**Production (tài khoản học viên, sau khi ký biên bản):**
+1. Đẩy đúng commit đã ký; đợi rc8-tests xanh.
+2. Chép 30 tệp JSON benchmark (nguyên byte) vào `dataset/solomon_v3/benchmark/`; chạy `python3 scripts/stage5.py production`
+   (phải in `production: 30 instance; … tổng 3930`); commit `dataset/solomon_v3/benchmark/` và `scenarios/stage5/` một lần,
+   lời commit kết thúc bằng `[skip ci]`; đẩy lên.
+3. **Từ đây đến khi xong không commit thêm gì** (mọi lần chạy, kể cả chạy lại, phải cùng một commit).
+4. greedy → (gửi artifact để Claude ước lượng phút) → short → std → report.
+
+Bước preflight dừng ngay nếu SHA-256 bản dịch hoặc checker khác giá trị đóng băng, hoặc dữ liệu không khớp manifest 48 instance:
+gửi nguyên log, không sửa gì.

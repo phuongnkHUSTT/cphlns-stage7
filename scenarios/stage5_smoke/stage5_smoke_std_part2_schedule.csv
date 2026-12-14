@@ -1,0 +1,15 @@
+order,block,instance,seed,budget,offset,position,config,method,job_id
+14,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,0,DAOB_MF_std,alns,DAOB_MF_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+15,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,1,DAOB_VF_std,alns,DAOB_VF_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+16,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,2,M5_H100_std,alns,M5_H100_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+17,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,3,M2_H100_std,alns,M2_H100_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+18,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,4,M4_H100_std,alns,M4_H100_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+19,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,5,FULL_std,full,FULL_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__full__s1
+20,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,2,6,DAOB_FF_std,alns,DAOB_FF_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+21,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,0,DAOB_VF_std,alns,DAOB_VF_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+22,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,1,M5_H100_std,alns,M5_H100_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+23,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,2,M2_H100_std,alns,M2_H100_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+24,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,3,M4_H100_std,alns,M4_H100_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+25,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,4,FULL_std,full,FULL_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__full__s2
+26,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,5,DAOB_FF_std,alns,DAOB_FF_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+27,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,1.0,3,6,DAOB_MF_std,alns,DAOB_MF_std__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2

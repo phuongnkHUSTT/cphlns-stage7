@@ -1,39 +1,87 @@
-# Stage 5: đánh giá chính thức trên 30 instance test (đặc tả Stage 5 v1.0). CHỈ chạy sau biên bản đóng băng và khi đã có
-# scenarios/stage5/ (sinh bằng scripts/stage5.py từ dataset/solomon_v3/test/SHA256SUMS.txt) đã commit.
-# Mỗi phần = một instance, một runner, một tiến trình, lịch khối định trước; bản dịch và checker phải trùng SHA-256 đóng băng.
-# Thứ tự chạy: stage5_greedy → stage5_short → stage5_std (Claude ước lượng phút của stage5_std từ số lần họp của từng instance trước khi chạy).
-# Commit kịch bản Stage 5 ghi "[skip ci]" để không chạy lại rc8-tests (bản dịch đã được ghim và kiểm SHA-256 ở mọi lần chạy).
+# Stage 5 v1.1.2: đánh giá chính thức (production, 30 instance benchmark) và chạy thử tích hợp (smoke, 3 instance calibration).
+# production CHỈ chạy sau khi ký biên bản đóng băng và đã commit dataset/solomon_v3/benchmark/ + scenarios/stage5/ (sinh bằng
+# `python3 scripts/stage5.py production`). smoke chạy được ngay (scenarios/stage5_smoke/ đã commit).
+#
+# Luồng mỗi lần bấm:
+#   preflight: biên dịch MỘT lần (rustc 1.100.1), kiểm SHA-256 của `vrp` và checker so với giá trị đóng băng (sai → dừng, không chạy gì,
+#              không tự cập nhật), kiểm dữ liệu với manifest 48 instance, tải bản dịch lên artifact `vrp-frozen`;
+#   run:       mỗi phần (= một instance) một runner, dùng ĐÚNG bản dịch của preflight (`--vrp-bin`, không gọi Cargo), lịch khối định trước;
+#   merge:     ghép đủ mọi phần (từ lần bấm này và các lần bấm ghi ở `merge_runs`), nghiệm thu bản ghép.
+# Thứ tự production: greedy → short → std. Thí nghiệm `report` lập bảng từ ba artifact final (ghi run ID của chúng ở `merge_runs`).
+# Chạy theo nhóm phần: `parts` = 1-15 rồi 16-30 (hai lần bấm), lần bấm sau ghi run ID lần trước ở `merge_runs` để ghép đủ.
+# Chạy lại khối (chỉ overrun:/ha_tang:, tối đa một lần, giữ kết quả gốc): `rerun` = "<phần>:<khối>[,<khối>…]", `rerun_from` = run ID
+# chứa phần đó, `reason`; lần bấm này chỉ chạy lại phần đó, rồi ghép với `merge_runs` = các run ID gốc (phần chạy lại thay phần gốc).
+# Commit kịch bản ghi "[skip ci]" để không chạy lại rc8-tests.
 name: stage5
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Chế độ"
+        required: true
+        type: choice
+        options: [smoke, production]
       experiment:
         description: "Thí nghiệm"
         required: true
         type: choice
-        options: [stage5_std, stage5_short, stage5_greedy]
+        options: [greedy, short, std, report]
+      parts:
+        description: "Phần cần chạy: all | a-b | a,b,c"
+        required: false
+        default: "all"
+      merge_runs:
+        description: "Run ID các lần bấm trước để ghép (cách nhau dấu phẩy); report: run ID của greedy,short,std"
+        required: false
+        default: ""
+      rerun:
+        description: "Chạy lại khối: <phần>:<khối>[,<khối>…] (để trống nếu không)"
+        required: false
+        default: ""
+      rerun_from:
+        description: "Run ID chứa kết quả gốc của phần cần chạy lại"
+        required: false
+        default: ""
+      reason:
+        description: "Lý do chạy lại (bắt đầu bằng overrun: hoặc ha_tang:)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
 
 defaults:
   run:
     shell: bash
 
+env:
+  NAME: ${{ inputs.mode == 'production' && 'stage5' || 'stage5_smoke' }}_${{ inputs.experiment }}
+  SDIR: ${{ inputs.mode == 'production' && 'scenarios/stage5' || 'scenarios/stage5_smoke' }}
+  GH_TOKEN: ${{ github.token }}
+  MODE: ${{ inputs.mode }}
+  EXP: ${{ inputs.experiment }}
+  PARTS: ${{ inputs.parts }}
+  MERGE_RUNS: ${{ inputs.merge_runs }}
+  RERUN: ${{ inputs.rerun }}
+  RERUN_FROM: ${{ inputs.rerun_from }}
+  REASON: ${{ inputs.reason }}
+
 jobs:
-  run:
-    if: inputs.experiment != 'stage5_greedy'
+  preflight:
+    if: inputs.experiment != 'report'
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    timeout-minutes: 30
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Ghim trình biên dịch đóng băng (rustc 1.100.1)
         run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
-      - name: Bộ nhớ đệm bản dịch (cùng rustc, cùng mã nguồn; SHA-256 bản dịch vẫn được kiểm ở bước nghiệm thu)
+      - name: Bộ nhớ đệm bản dịch
         uses: actions/cache@v4
         with:
           path: |
@@ -41,75 +89,138 @@ jobs:
             ~/.cargo/git
             target
           key: stage5-${{ runner.os }}-rustc1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'src/**') }}
-      - name: Chạy phần ${{ matrix.part }}
-        run: python3 scripts/run_scenario.py scenarios/stage5/${{ inputs.experiment }}_part${{ matrix.part }}.toml 2>&1 | tee run_part${{ matrix.part }}.log
-      - name: Nghiệm thu phần ${{ matrix.part }}
-        if: always()
-        run: python3 scripts/verify_results.py scenarios/stage5/${{ inputs.experiment }}_part${{ matrix.part }}.toml results/${{ inputs.experiment }}_part${{ matrix.part }} | tee results/${{ inputs.experiment }}_part${{ matrix.part }}/verify.log
-      - name: Gom log
-        if: always()
+      - name: Biên dịch một lần
+        run: cargo build --release --locked
+      - name: Kiểm SHA-256 bản dịch và checker (sai → dừng)
+        run: python3 scripts/stage5.py pins target/release/vrp
+      - name: Kiểm dữ liệu với manifest 48 instance
+        run: python3 scripts/stage5.py check "$MODE"
+      - name: Kiểm tham số chạy lại
+        if: inputs.rerun != ''
         run: |
-          cp run_part${{ matrix.part }}.log results/${{ inputs.experiment }}_part${{ matrix.part }}/ || true
-          (nproc; grep -m1 "model name" /proc/cpuinfo; rustc --version) > results/${{ inputs.experiment }}_part${{ matrix.part }}/may.txt || true
+          [[ "$RERUN" =~ ^[0-9]+:[0-9]+(,[0-9]+)*$ ]] || { echo "rerun phải có dạng <phần>:<khối>[,<khối>…]"; exit 1; }
+          [[ "$REASON" =~ ^(overrun:|ha_tang:) ]] || { echo "reason phải bắt đầu bằng overrun: hoặc ha_tang:"; exit 1; }
+          [[ "$RERUN_FROM" =~ ^[0-9]+$ ]] || { echo "cần rerun_from (run ID)"; exit 1; }
+      - name: Danh sách phần
+        id: parts
+        run: |
+          if [ -n "$RERUN" ]; then p="[\"$(echo "$RERUN" | cut -d: -f1)\"]";
+          else p=$(python3 scripts/stage5.py parts "$MODE" "$EXP" "$PARTS"); fi
+          echo "parts=$p" >> "$GITHUB_OUTPUT"; echo "$p"
+      - name: Lưu bản dịch đã kiểm
+        run: mkdir -p frozen && cp target/release/vrp frozen/vrp && sha256sum frozen/vrp | tee frozen/SHA256 && rustc --version >> frozen/SHA256
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: ${{ inputs.experiment }}-part${{ matrix.part }}
-          path: results/${{ inputs.experiment }}_part${{ matrix.part }}/
+          name: vrp-frozen
+          path: frozen/
           retention-days: 7
 
-  merge:
-    if: inputs.experiment != 'stage5_greedy' && always()
-    needs: run
+  run:
+    needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.preflight.outputs.parts) }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          pattern: ${{ inputs.experiment }}-part*
-          path: parts
-      - name: Ghép 30 phần
-        run: python3 scripts/merge_results.py scenarios/stage5/${{ inputs.experiment }}.toml results/${{ inputs.experiment }} $(for k in $(seq 1 30); do echo parts/${{ inputs.experiment }}-part$k; done)
-      - name: Nghiệm thu
-        run: python3 scripts/verify_results.py scenarios/stage5/${{ inputs.experiment }}.toml results/${{ inputs.experiment }} | tee results/${{ inputs.experiment }}/verify.log
+          name: vrp-frozen
+          path: ${{ runner.temp }}/frozen
+      - name: Chuẩn bị
+        run: |
+          chmod +x "${{ runner.temp }}/frozen/vrp"
+          if [ "${{ matrix.part }}" = "0" ]; then echo "SC=$NAME" >> "$GITHUB_ENV"; else echo "SC=${NAME}_part${{ matrix.part }}" >> "$GITHUB_ENV"; fi
+      - name: Lấy kết quả gốc của phần cần chạy lại
+        if: inputs.rerun != ''
+        run: |
+          gh run download "$RERUN_FROM" -R "$GITHUB_REPOSITORY" -n "${SC}" -D "results/${SC}"
+          blocks=$(echo "$RERUN" | cut -d: -f2 | tr ',' ' ')
+          python3 scripts/rerun_blocks.py "$SDIR/$SC.toml" "results/$SC" "$REASON (run gốc $RERUN_FROM)" $blocks
+      - name: Chạy ${{ env.SC }} bằng bản dịch của preflight (không gọi Cargo)
+        run: |
+          extra=""; [ -n "$RERUN" ] && extra="--resume"
+          python3 scripts/run_scenario.py "$SDIR/$SC.toml" --vrp-bin "${{ runner.temp }}/frozen/vrp" $extra 2>&1 | tee "run_${SC}.log"
+          exit ${PIPESTATUS[0]}
+      - name: Nghiệm thu ${{ env.SC }}
+        if: always()
+        run: python3 scripts/verify_results.py "$SDIR/$SC.toml" "results/$SC" | tee "results/$SC/verify.log"; exit ${PIPESTATUS[0]}
       - name: Gom log
         if: always()
-        run: for k in $(seq 1 30); do cp parts/${{ inputs.experiment }}-part$k/run_part$k.log results/${{ inputs.experiment }}/ 2>/dev/null || true; cp parts/${{ inputs.experiment }}-part$k/may.txt results/${{ inputs.experiment }}/may_part$k.txt 2>/dev/null || true; done
+        run: |
+          mkdir -p "results/$SC"
+          cp "run_${SC}.log" "results/$SC/" || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo; cat "${{ runner.temp }}/frozen/SHA256"; echo "run ${{ github.run_id }} ${{ inputs.rerun != '' && 'rerun' || 'goc' }}") > "results/$SC/may.txt" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.experiment }}-final-${{ github.run_number }}
-          path: results/${{ inputs.experiment }}/
+          name: ${{ env.SC }}
+          path: results/${{ env.SC }}/
           retention-days: 90
 
-  greedy:
-    if: inputs.experiment == 'stage5_greedy'
+  merge:
+    needs: [preflight, run]
+    if: always() && needs.preflight.result == 'success' && inputs.experiment != 'greedy' && inputs.experiment != 'report' && (inputs.parts == 'all' || inputs.merge_runs != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Ghim trình biên dịch đóng băng (rustc 1.100.1)
-        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
-      - name: Bộ nhớ đệm bản dịch (cùng rustc, cùng mã nguồn; SHA-256 bản dịch vẫn được kiểm ở bước nghiệm thu)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: stage5-${{ runner.os }}-rustc1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'src/**') }}
-      - name: Chạy
-        run: python3 scripts/run_scenario.py scenarios/stage5/stage5_greedy.toml 2>&1 | tee run.log
-      - name: Nghiệm thu
-        run: python3 scripts/verify_results.py scenarios/stage5/stage5_greedy.toml results/stage5_greedy | tee results/stage5_greedy/verify.log
+      - name: Lấy các phần (các run ở merge_runs theo thứ tự, rồi run này; phần của run sau thay phần của run trước)
+        run: |
+          mkdir -p parts
+          for id in $(echo "$MERGE_RUNS" | tr ',' ' ') ${{ github.run_id }}; do
+            rm -rf dl && mkdir dl
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -p "${NAME}_part*" -D dl || true
+            for d in dl/*; do [ -d "$d" ] || continue; b=$(basename "$d"); rm -rf "parts/$b"; mv "$d" "parts/$b"; echo "$b ← run $id"; done
+          done
+      - name: Ghép đủ mọi phần
+        run: |
+          n=$(python3 scripts/stage5.py parts "$MODE" "$EXP" all | python3 -c "import json,sys; print(len(json.load(sys.stdin)))")
+          python3 scripts/merge_results.py "$SDIR/$NAME.toml" "results/$NAME" $(for k in $(seq 1 $n); do echo "parts/${NAME}_part$k"; done)
+      - name: Nghiệm thu bản ghép
+        run: python3 scripts/verify_results.py "$SDIR/$NAME.toml" "results/$NAME" | tee "results/$NAME/verify.log"; exit ${PIPESTATUS[0]}
+      - name: Gom log
+        if: always()
+        run: for d in parts/*; do b=$(basename "$d"); cp "$d/run_$b.log" "results/$NAME/" 2>/dev/null || true; cp "$d/may.txt" "results/$NAME/may_$b.txt" 2>/dev/null || true; cp "$d/verify.log" "results/$NAME/verify_$b.log" 2>/dev/null || true; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stage5_greedy-final-${{ github.run_number }}
-          path: results/stage5_greedy/
+          name: ${{ env.NAME }}-final-${{ github.run_number }}
+          path: results/${{ env.NAME }}/
+          retention-days: 90
+
+  report:
+    if: inputs.experiment == 'report'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: pip install --break-system-packages scipy==1.14.1 || pip install scipy==1.14.1
+      - name: Lấy ba kết quả final (greedy, short, std)
+        run: |
+          P=${{ inputs.mode == 'production' && 'stage5' || 'stage5_smoke' }}
+          mkdir -p dl results
+          for id in $(echo "$MERGE_RUNS" | tr ',' ' '); do gh run download "$id" -R "$GITHUB_REPOSITORY" -p "${P}_*" -D "dl/$id"; done
+          for e in greedy short std; do
+            src=$(ls -d dl/*/${P}_${e}-final-* dl/*/${P}_${e} 2>/dev/null | head -1)
+            [ -n "$src" ] || { echo "thiếu kết quả $e"; exit 1; }
+            cp -r "$src" "results/${P}_${e}"; echo "$e ← $src"
+          done
+      - name: Lập bảng (tự nghiệm thu từng thư mục; smoke luôn gắn nhãn không chính thức)
+        run: |
+          P=${{ inputs.mode == 'production' && 'stage5' || 'stage5_smoke' }}
+          python3 scripts/stage5_report.py results/${P}_std results/${P}_short results/${P}_greedy results/bang_${P}.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.mode == 'production' && 'stage5' || 'stage5_smoke' }}-report-${{ github.run_number }}
+          path: results/
           retention-days: 90

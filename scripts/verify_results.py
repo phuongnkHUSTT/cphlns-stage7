@@ -6,7 +6,7 @@ Dùng:  python3 scripts/verify_results.py <kịch_bản.toml> <thư_mục_kết_
 In "PASS: ..." và thoát 0 nếu đạt; ngược lại in từng lỗi và thoát 1.
 
 rc8 (đặc tả RC8 v1.2.1): thêm các kiểm tra
-- bất biến: `policy_violations`, `br_completion_failed`, `br_invariant_failed`, `br_policy_violations` phải bằng 0; bộ đếm nhánh
+- bất biến: `policy_violations`, `commitment_violations`, `br_completion_failed`, `br_invariant_failed`, `br_policy_violations` phải bằng 0; bộ đếm nhánh
   khớp nhau (`br_attempts = br_outcomes`);
 - chạy theo khối (`schedule`): lịch khớp tệp đã commit; mọi lần chạy của một khối trên cùng runner/job;
 - toàn vẹn (rc8, nghiệm thu v1.2.1): mỗi dòng CSV khớp dòng JSONL tương ứng; mọi số đo trong `summary` của lời giải (đã khoá
@@ -16,6 +16,10 @@ rc8 (đặc tả RC8 v1.2.1): thêm các kiểm tra
   (cấu hình, phương pháp); max(o) theo từng lần chạy. Ngưỡng lấy từ bảng `[overrun]` của kịch bản (`rate_1ms_max`,
   `p99_frac_max`, `max_frac_max`, phân số của τ); chưa có bảng này thì chỉ in số đo. Vượt max(o) → liệt kê khối cần chạy lại
   (rerun_blocks.py, tối đa một lần); vượt ngưỡng tổng hợp hoặc khối đã chạy lại vẫn vi phạm → DỪNG NGHIỆM THU.
+
+Stage 5 v1.1.2: số đọc nghiêm ngặt (thiếu/sai định dạng là lỗi, không coi là 0); `commitment_violations = 0`; từ chối bản ghi trùng
+hoặc hỏng trong results.jsonl; mỗi dòng phải ghi đủ nguồn gốc (git, SHA bản dịch, SHA checker, SHA instance, kịch bản); kịch bản có
+`stage5_mode` được đối chiếu với manifest 48 instance (scripts/stage5.py).
 """
 import csv
 import itertools
@@ -33,6 +37,9 @@ def main(scenario, out_dir):
     grid = rs.job_grid(sc)
     expected = {rs.job_id(*g) for g in grid}
     errors = []
+    if not os.path.exists(os.path.join(out_dir, "results.csv")):
+        print(f"FAIL: thiếu {os.path.join(out_dir, 'results.csv')}")
+        return 1
     rows = list(csv.DictReader(open(os.path.join(out_dir, "results.csv"))))
     ids = [f"{r['config']}__{os.path.splitext(os.path.basename(r['instance']))[0]}__{r['method']}__s{r['seed']}" for r in rows]
     if len(ids) != len(set(ids)):
@@ -72,6 +79,9 @@ def main(scenario, out_dir):
         errors.append(f"checker đã dùng {sorted(map(str, checkers))} khác checker của kho mã hiện tại {checker_now}")
     errors += integrity_checks(sc, out_dir, rows, ids, {rs.job_id(*g): g for g in grid})
     errors += rc8_checks(sc, out_dir, rows, ids)
+    if sc.get("stage5_mode"):
+        import stage5  # noqa: E402  (Stage 5 v1.1.2: kịch bản chính thức phải đúng 30 instance benchmark, seed 1–10)
+        errors += stage5.scenario_errors(sc)
     if errors:
         for e in errors[:100]:
             print("LỖI:", e)
@@ -121,9 +131,19 @@ def integrity_checks(sc, out_dir, rows, ids, grid_of):
         return ["thiếu results.jsonl"]
     raw = {}
     with open(jsonl) as f:
-        for line in f:
-            r = json.loads(line)
-            raw[r.get("_job")] = r
+        for n, line in enumerate(f, 1):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                errors.append(f"results.jsonl dòng {n}: không đọc được JSON")
+                continue
+            if not isinstance(r, dict) or not isinstance(r.get("_job"), str):
+                errors.append(f"results.jsonl dòng {n}: bản ghi không hợp lệ (thiếu _job)")
+                continue
+            if r["_job"] in raw:
+                errors.append(f"results.jsonl: lần chạy {r['_job']} bị ghi trùng (dòng {n})")
+                continue
+            raw[r["_job"]] = r
     if set(raw) != set(ids):
         errors.append(f"results.csv và results.jsonl không cùng tập lần chạy ({len(set(ids) ^ set(raw))} khác biệt)")
     for jid, r in zip(ids, rows):
@@ -142,6 +162,12 @@ def integrity_checks(sc, out_dir, rows, ids, grid_of):
                 errors.append(f"{jid}: cột {k} có giá trị trong CSV nhưng không có trong JSONL")
         if r["status"] != "ok":
             continue
+        # nguồn gốc (Stage 5 v1.1.2): mỗi dòng phải ghi đủ mã nguồn, bản dịch, checker, dữ liệu và đúng kịch bản
+        for k in ("git_rev", "vrp_sha256", "checker_sha256", "instance_sha256", "scenario"):
+            if r.get(k, "") in ("", None):
+                errors.append(f"{jid}: thiếu trường nguồn gốc {k}")
+        if r.get("scenario") not in (sc["name"], *(f"{sc['name']}_part{k}" for k in range(1, 1000))):
+            errors.append(f"{jid}: scenario = {r.get('scenario')} không thuộc kịch bản {sc['name']}")
         # tham số so với kịch bản
         g = grid_of.get(jid)
         if g is not None:
@@ -211,11 +237,15 @@ def method_is_alns(r):
 
 
 def _num(r, k):
+    """Đọc số NGHIÊM NGẶT (Stage 5 v1.1.2): ô thiếu, sai định dạng hoặc không hữu hạn KHÔNG được coi là 0 — trả None."""
     v = r.get(k, "")
+    if v in ("", None):
+        return None
     try:
-        return float(v) if v not in ("", None) else 0.0
-    except ValueError:
-        return 0.0
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
 
 
 def percentile(xs, q):
@@ -229,11 +259,23 @@ def percentile(xs, q):
 def rc8_checks(sc, out_dir, rows, ids):
     errors = []
     for jid, r in zip(ids, rows):
-        for k in ("policy_violations", "br_completion_failed", "br_invariant_failed", "br_policy_violations"):
-            if _num(r, k) != 0:
+        if r.get("status") != "ok":
+            continue
+        rc8row = r.get("alns_branch", "") not in ("", None)  # dòng do bản dịch rc8 sinh: mọi bất biến bắt buộc có mặt
+        for k in ("policy_violations", "commitment_violations", "br_completion_failed", "br_invariant_failed", "br_policy_violations"):
+            if r.get(k, "") in ("", None) and not rc8row:
+                continue  # kết quả cũ (rc7.1) không có trường này
+            v = _num(r, k)
+            if v is None:
+                errors.append(f"{jid}: {k} = {r.get(k)!r} thiếu hoặc sai định dạng (không coi là 0)")
+            elif v != 0:
                 errors.append(f"{jid}: {k} = {r.get(k)} (phải bằng 0; lỗi bất biến cần điều tra)")
-        if r.get("br_attempts", "") != "" and _num(r, "br_attempts") != _num(r, "br_outcomes"):
-            errors.append(f"{jid}: br_attempts ≠ br_outcomes (kế toán nhánh sai)")
+        if rc8row or r.get("br_attempts", "") != "":
+            a, o = _num(r, "br_attempts"), _num(r, "br_outcomes")
+            if a is None or o is None:
+                errors.append(f"{jid}: br_attempts/br_outcomes thiếu hoặc sai định dạng")
+            elif a != o:
+                errors.append(f"{jid}: br_attempts ≠ br_outcomes (kế toán nhánh sai)")
     # Stage 5: bản dịch và checker phải đúng bản đã đóng băng (ghim trong kịch bản)
     for key, col in (("expect_vrp_sha256", "vrp_sha256"), ("expect_checker_sha256", "checker_sha256")):
         if sc.get(key):
@@ -262,6 +304,9 @@ def rc8_checks(sc, out_dir, rows, ids):
             if r["status"] != "ok":
                 continue
             tau = _num(r, "time_limit")
+            if tau is None or tau <= 0:
+                errors.append(f"{jid}: time_limit = {r.get('time_limit')!r} thiếu hoặc sai định dạng")
+                continue
             try:
                 eps = json.load(open(os.path.join(out_dir, "solutions", jid + ".json")))["epochs"]
             except (OSError, ValueError, KeyError):

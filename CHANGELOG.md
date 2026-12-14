@@ -155,6 +155,21 @@ minh: dấu vân tay trùng `v1.1-rc2` trên 12/12 lần chạy, hồi quy với
   báo cáo checker bị sửa; mô phỏng hai phần thu nhỏ (14 lần chạy) → ghép → báo cáo → PASS.
 - Thuật toán không đổi so với v1.1-rc4.
 
+## v1.1-stage5.2 (14/12/2026) — Stage 5 v1.1.2: hoàn thiện quy trình đánh giá chính thức (không chạm `src/` và checker)
+
+Theo 8 đề nghị và 6 lưu ý của đồng nghiệp. SHA-256 bản dịch `vrp` (`6fdfa2ff…`, rustc 1.100.1) và checker (`b332aca6…`) giữ nguyên.
+
+| Mục | Nội dung |
+|---|---|
+| Dữ liệu | `dataset/solomon_v3/goc_48/`: manifest, SHA256SUMS, README của bộ 48 instance gốc (nguyên byte; SHA manifest ghim trong `stage5.py`); tập chính thức là `split = "benchmark"` ở `dataset/solomon_v3/benchmark/` (chỉ đưa vào sau khi ký) |
+| `stage5.py` | kiểm manifest (48 dòng, không trùng, chia tập 6/12/30, họ rời nhau), pilot/calibration trùng byte, benchmark đúng 30 tệp, tham số sinh chung giống calibration; chế độ smoke/production; `check`, `pins`, `parts`; `scenario_errors` cho nghiệm thu |
+| `run_scenario.py` | `--vrp-bin` (dùng bản dịch có sẵn, không gọi Cargo); kiểm SHA ghim (`expect_*`) ngay trước lần chạy đầu |
+| `verify_results.py` | `commitment_violations = 0`; số đọc nghiêm ngặt; từ chối bản ghi trùng/hỏng trong JSONL; nguồn gốc từng dòng; đối chiếu kịch bản Stage 5 với manifest |
+| `stage5_report.py` | cổng production (30 instance, 10 seed, 3.930 lần), nhãn SMOKE, lợi nhuận mốc dương, RQ1 `plan_*` + `final_*`, bảng cơ chế JCAR, Phụ lục A (Δ tuyệt đối), B (từng instance), C (runner) |
+| `stage5.yml` | `mode`; preflight biên dịch một lần và kiểm SHA; chạy theo nhóm phần; ghép nhiều lần bấm; chạy lại khối; `report` |
+| Kiểm thử | `test_stage5.py` (25 test), thêm vào `make test` |
+| Kịch bản | `scenarios/stage5_smoke/` (81 lần) |
+
 ## v1.1-rc8 (12/12/2026) — nhánh bổ sung trong ALNS-DAOB: ALNS-M5, ALNS-M2, ALNS-JCAR (đặc tả RC8 v1.2.1)
 
 Thực hiện đặc tả RC8 v1.2.1 (bản hợp nhất đã nghiệm thu). Mã làm mốc rc7.1 `14ea2aa`. CP-HLNS và ALNS-DAOB (mode Off) không đổi

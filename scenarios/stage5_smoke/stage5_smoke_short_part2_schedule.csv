@@ -1,0 +1,13 @@
+order,block,instance,seed,budget,offset,position,config,method,job_id
+12,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,0,DAOB_MF_short,alns,DAOB_MF_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+13,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,1,DAOB_VF_short,alns,DAOB_VF_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+14,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,2,M5_H100_short,alns,M5_H100_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+15,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,3,M4_H100_short,alns,M4_H100_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+16,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,4,FULL_short,full,FULL_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__full__s1
+17,2,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,5,DAOB_FF_short,alns,DAOB_FF_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+18,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,3,0,DAOB_VF_short,alns,DAOB_VF_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+19,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,3,1,M5_H100_short,alns,M5_H100_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+20,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,3,2,M4_H100_short,alns,M4_H100_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+21,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,3,3,FULL_short,full,FULL_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__full__s2
+22,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,3,4,DAOB_FF_short,alns,DAOB_FF_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+23,3,dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,3,5,DAOB_MF_short,alns,DAOB_MF_short__R102_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2

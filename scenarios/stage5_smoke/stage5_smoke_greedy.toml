@@ -1,0 +1,36 @@
+# Stage 5 v1.1.2 (smoke) — sinh bởi scripts/stage5.py; KHÔNG sửa tay
+name = "stage5_smoke_greedy"
+description = "Stage 5 smoke, Greedy-PAR reference"
+stage5_mode = "smoke"
+budget_mode = "fixed_iteration"
+max_iterations = 1000
+seeds = [1, 2]
+methods = ["alns"]
+keep_solutions = true
+jobs = 1
+output_dir = "results/stage5_smoke_greedy"
+expect_vrp_sha256 = "6fdfa2ffa8ca91a12ea7fe245aed271f29dfd6c6f705cd617f5b7d333d192b41"
+expect_checker_sha256 = "b332aca659645313b10d19d9d5b183272e800e9edac6145fd59cee2604612d7c"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[[configs]]
+label = "GREEDY"
+methods = ["greedy"]
+seeds = [1]
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/C102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "acdcd6e9a27dcdf3a10c7986dc22414f870f8e4c454b6fab48b7089b59548cfb"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "fba5c3c34b9da61726c294e905dcea4a636a0d2d065b91c1195cb941492e65eb"
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/RC102_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "71f2fab09a81f028ed7165f3546f568ec97d63ede4bbe95b7d0b51b6349a2fc0"
