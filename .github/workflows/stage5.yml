@@ -1,3 +1,4 @@
+# dang ky workflow tren repo moi
 # Stage 5 v1.1.2: đánh giá chính thức (production, 30 instance benchmark) và chạy thử tích hợp (smoke, 3 instance calibration).
 # production CHỈ chạy sau khi ký biên bản đóng băng và đã commit dataset/solomon_v3/benchmark/ + scenarios/stage5/ (sinh bằng
 # `python3 scripts/stage5.py production`). smoke chạy được ngay (scenarios/stage5_smoke/ đã commit).
@@ -203,14 +204,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: pip install --break-system-packages scipy==1.14.1 || pip install scipy==1.14.1
+      - name: Cài scipy đóng băng (1.14.1)
+        run: pip install --break-system-packages scipy==1.14.1 || pip install scipy==1.14.1
       - name: Lấy ba kết quả final (greedy, short, std)
         run: |
           P=${{ inputs.mode == 'production' && 'stage5' || 'stage5_smoke' }}
           mkdir -p dl results
           for id in $(echo "$MERGE_RUNS" | tr ',' ' '); do gh run download "$id" -R "$GITHUB_REPOSITORY" -p "${P}_*" -D "dl/$id"; done
           for e in greedy short std; do
-            src=$(ls -d dl/*/${P}_${e}-final-* dl/*/${P}_${e} 2>/dev/null | head -1)
+            src=$(ls -d dl/*/${P}_${e}-final-* dl/*/${P}_${e} 2>/dev/null | head -1 || true)
             [ -n "$src" ] || { echo "thiếu kết quả $e"; exit 1; }
             cp -r "$src" "results/${P}_${e}"; echo "$e ← $src"
           done

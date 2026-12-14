@@ -270,6 +270,10 @@ class Report(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_scipy_pin_matches_workflow(self):
+        wf = open(os.path.join(ROOT, ".github", "workflows", "stage5.yml")).read()
+        self.assertIn(f"scipy=={stage5_report.SCIPY_PIN}", wf)
+
     def test_baseline_must_be_positive(self):
         t = {"A": {"i": [{"profit": "5"}]}, "B": {"i": [{"profit": "0"}]}}
         with self.assertRaises(stage5_report.ReportError):

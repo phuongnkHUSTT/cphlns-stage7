@@ -13,6 +13,7 @@ Thống kê (chốt trước khi mở test): đơn vị là trung bình theo see
     Holm trong từng họ giả thuyết định trước. Lợi nhuận trung bình của phương pháp mốc B phải dương ở mọi instance (không thì dừng).
   - Phân tích độ nhạy (Phụ lục A): cùng các họ, Wilcoxon trên chênh lệch TUYỆT ĐỐI P̄_A,i − P̄_B,i; không đổi kết luận chính.
   - Thắng/hoà/thua theo dấu của d_i, dung sai 1e-9. Không có bước chọn hay tinh chỉnh nào dựa trên kết quả.
+  - Môi trường: scipy 1.14.1 (ghim; bảng production từ chối phiên bản khác vì p-value khi có hoà/0 phụ thuộc phiên bản).
 Lưu ý diễn giải: Short và Standard dùng cấu hình ALNS hiệu chỉnh riêng cho từng ngân sách; chênh lệch giữa hai mức ngân sách KHÔNG
 phải tác dụng thuần của việc kéo dài thời gian tính.
 """
@@ -32,6 +33,8 @@ import stage5  # noqa: E402
 import verify_results  # noqa: E402
 
 TOL = 1e-9
+# Môi trường tính thống kê đóng băng (cùng bản cài trong workflow): kết quả Wilcoxon khi có hoà/0 phụ thuộc phiên bản scipy.
+SCIPY_PIN = "1.14.1"
 CLASSES = ("C1", "C2", "R1", "R2", "RC1", "RC2")
 SMOKE = "SMOKE — KHÔNG PHẢI KẾT QUẢ CHÍNH THỨC"
 BUDGET_NAME = {"std": "Standard (1,0 s)", "short": "Short (0,2 s)"}
@@ -169,6 +172,9 @@ def main(std_dir, short_dir, greedy_dir, out=None, verify=True):
         raise ReportError(f"ba thư mục không cùng chế độ: {sorted(modes)}")
     mode = next(iter(modes))[0]
     M = stage5.MODES[mode]
+    import scipy
+    if mode == "production" and scipy.__version__ != SCIPY_PIN:
+        raise ReportError(f"bảng chính thức cần scipy {SCIPY_PIN} (đang có {scipy.__version__}); dùng workflow stage5 (report)")
     names = {n for _, n in modes}
     if names != {f"{M['prefix']}_{e}" for e in stage5.EXPERIMENTS}:
         raise ReportError(f"thư mục kết quả không đúng ba thí nghiệm {M['prefix']}_std/short/greedy: {sorted(names)}")
@@ -200,7 +206,8 @@ def main(std_dir, short_dir, greedy_dir, out=None, verify=True):
         L += [f"> **{SMOKE}.** Chạy thử tích hợp trên {len(insts)} instance calibration × {len(M['seeds'])} seed ({total} lần chạy). "
               "Chỉ dùng để nghiệm thu quy trình; mọi con số dưới đây không được trích dẫn.", ""]
     L += [f"Chế độ `{mode}`; {total} lần chạy (Std {n['std']}, Short {n['short']}, Greedy {n['greedy']}); bản dịch `vrp` "
-          f"{stage5.FROZEN_VRP[:12]}…, checker {stage5.FROZEN_CHECKER[:12]}… (đã nghiệm thu từng thư mục).",
+          f"{stage5.FROZEN_VRP[:12]}…, checker {stage5.FROZEN_CHECKER[:12]}… (đã nghiệm thu từng thư mục); scipy {scipy.__version__}"
+          + ("" if scipy.__version__ == SCIPY_PIN else f" (KHÁC bản ghim {SCIPY_PIN})") + ".",
           f"Đơn vị: trung bình {len(M['seeds'])} seed mỗi instance. Kiểm định chính: Wilcoxon hai phía trên Δ tương đối "
           "(P̄_A − P̄_B)/P̄_B, Holm trong họ; Δ tuyệt đối ở Phụ lục A (độ nhạy).",
           "Lưu ý: Short và Standard dùng cấu hình ALNS hiệu chỉnh riêng cho từng ngân sách; chênh lệch giữa hai mức không phải tác dụng "

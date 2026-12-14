@@ -167,8 +167,9 @@ Theo 8 đề nghị và 6 lưu ý của đồng nghiệp. SHA-256 bản dịch `
 | `verify_results.py` | `commitment_violations = 0`; số đọc nghiêm ngặt; từ chối bản ghi trùng/hỏng trong JSONL; nguồn gốc từng dòng; đối chiếu kịch bản Stage 5 với manifest |
 | `stage5_report.py` | cổng production (30 instance, 10 seed, 3.930 lần), nhãn SMOKE, lợi nhuận mốc dương, RQ1 `plan_*` + `final_*`, bảng cơ chế JCAR, Phụ lục A (Δ tuyệt đối), B (từng instance), C (runner) |
 | `stage5.yml` | `mode`; preflight biên dịch một lần và kiểm SHA; chạy theo nhóm phần; ghép nhiều lần bấm; chạy lại khối; `report` |
-| Kiểm thử | `test_stage5.py` (25 test), thêm vào `make test` |
+| Kiểm thử | `test_stage5.py` (26 test), thêm vào `make test` |
 | Kịch bản | `scenarios/stage5_smoke/` (81 lần) |
+| Sau smoke trên GitHub | sửa bước `report` của `stage5.yml` (`|| true` khi dò thư mục kết quả); dòng chú thích đăng ký workflow; ghim scipy 1.14.1 (bảng production từ chối phiên bản khác: p-value khi có hoà/0 phụ thuộc phiên bản); 26 test |
 
 ## v1.1-rc8 (12/12/2026) — nhánh bổ sung trong ALNS-DAOB: ALNS-M5, ALNS-M2, ALNS-JCAR (đặc tả RC8 v1.2.1)
 
