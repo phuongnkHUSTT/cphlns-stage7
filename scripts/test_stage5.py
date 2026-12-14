@@ -14,7 +14,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_scenario as rs  # noqa: E402
 import stage5  # noqa: E402
+import stage5_collect  # noqa: E402
 import stage5_report  # noqa: E402
+import rerun_blocks  # noqa: E402
 import test_rc8  # noqa: E402
 import verify_results  # noqa: E402
 
@@ -168,16 +170,16 @@ class Pins(unittest.TestCase):
             marker = os.path.join(tmp, "cargo_called")
             open(os.path.join(bindir, "cargo"), "w").write(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
             os.chmod(os.path.join(bindir, "cargo"), 0o755)
-            sc = os.path.join(tmp, "s.toml")
-            txt = open(os.path.join(SMOKE, "stage5_smoke_greedy.toml")).read()
-            open(sc, "w").write(txt.replace('output_dir = "results/stage5_smoke_greedy"', f'output_dir = "{tmp}/res"'))
+            sc = os.path.join(SMOKE, "stage5_smoke_greedy.toml")  # kịch bản chuẩn (không sửa), chỉ bản dịch sai
+            out = os.path.join(ROOT, "results", "stage5_smoke_greedy")
+            existed = os.path.exists(out)
             env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
             p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "run_scenario.py"), sc, "--vrp-bin", fake, "--allow-dirty"],
                                capture_output=True, text=True, env=env)
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("khác giá trị đóng băng", p.stdout + p.stderr)
             self.assertFalse(os.path.exists(marker), "không được gọi Cargo khi có --vrp-bin")
-            self.assertFalse(os.path.exists(os.path.join(tmp, "res", "results.jsonl")), "không được chạy lần nào")
+            self.assertEqual(os.path.exists(out), existed, "không được chạy lần nào")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -278,6 +280,191 @@ class Report(unittest.TestCase):
         t = {"A": {"i": [{"profit": "5"}]}, "B": {"i": [{"profit": "0"}]}}
         with self.assertRaises(stage5_report.ReportError):
             stage5_report.compare(t, "A", "B", ["i"])
+
+
+class FrozenScenario(unittest.TestCase):
+    """Góp ý 1 của đồng nghiệp: mọi tham số đóng băng (τ, chính sách, H, ρ, bảng overrun, …) bị đổi đều phải bị từ chối."""
+
+    def setUp(self):
+        self.sc = rs.load_scenario(os.path.join(SMOKE, "stage5_smoke_std_part2.toml"))
+
+    def mut(self, f):
+        import copy
+        s = copy.deepcopy(self.sc)
+        f(s)
+        return stage5.scenario_errors(s)
+
+    def test_canonical_ok(self):
+        self.assertEqual(stage5.scenario_errors(self.sc), [])
+        self.assertEqual(stage5.check_scenarios("smoke"), 17)
+
+    def test_five_mutations_rejected(self):
+        idx = {c["label"]: c for c in self.sc["configs"]}
+        cases = {
+            "tau 1 → 2 s": lambda s: s.__setitem__("time_limit", 2.0),
+            "policy FF → VF": lambda s: next(c for c in s["configs"] if c["label"] == "DAOB_FF_std").__setitem__("policy", 2),
+            "H 100 → 27": lambda s: next(c for c in s["configs"] if c["label"] == "M4_H100_std").__setitem__("alns_h", 27),
+            "rho 0.3 → 0.9": lambda s: next(c for c in s["configs"] if c["label"] == "DAOB_FF_std").__setitem__("alns_rho", 0.9),
+            "xoá [overrun]": lambda s: s.pop("overrun"),
+            "gamma": lambda s: s["params"].__setitem__("gamma", 0.3),
+            "thêm cấu hình": lambda s: s["configs"].append(dict(idx["DAOB_FF_std"], label="X")),
+        }
+        for name, f in cases.items():
+            self.assertTrue(self.mut(f), name)
+
+    def test_edited_committed_file_is_caught_by_preflight(self):
+        p = os.path.join(SMOKE, "stage5_smoke_short_part1.toml")
+        orig = open(p, "rb").read()
+        try:
+            open(p, "wb").write(orig.replace(b"time_limit = 0.2", b"time_limit = 0.4"))
+            with self.assertRaises(stage5.DataError):
+                stage5.check_scenarios("smoke")
+        finally:
+            open(p, "wb").write(orig)
+        stage5.check_scenarios("smoke")
+
+    def test_runner_refuses_tampered_scenario(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            txt = open(os.path.join(SMOKE, "stage5_smoke_short_part1.toml")).read()
+            sc = os.path.join(tmp, "s.toml")
+            open(sc, "w").write(txt.replace("time_limit = 0.2", "time_limit = 0.4").replace('output_dir = "results/', f'output_dir = "{tmp}/'))
+            fake = os.path.join(tmp, "vrp")
+            shutil.copy(shutil.which("true"), fake)
+            p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "run_scenario.py"), sc, "--vrp-bin", fake, "--allow-dirty"],
+                               capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("kịch bản Stage 5 không hợp lệ", p.stdout + p.stderr)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class SameCommit(unittest.TestCase):
+    """Góp ý 2: Standard, Short, Greedy phải cùng một commit; production phải là commit đang lập bảng."""
+
+    def rows(self, a, b, c):
+        return {"std": [{"git_rev": a}], "short": [{"git_rev": b}], "greedy": [{"git_rev": c}]}
+
+    def test_rules(self):
+        self.assertEqual(stage5_report.same_commit(self.rows("x", "x", "x"), "smoke"), "x")
+        with self.assertRaises(stage5_report.ReportError):
+            stage5_report.same_commit(self.rows("x", "y", "x"), "smoke")
+        self.assertEqual(stage5_report.same_commit(self.rows("h", "h", "h"), "production", head="h"), "h")
+        with self.assertRaises(stage5_report.ReportError):
+            stage5_report.same_commit(self.rows("x", "x", "x"), "production", head="h")
+        with self.assertRaises(stage5_report.ReportError):
+            stage5_report.same_commit(self.rows("h", "h", "h"), "production", head="h+dirty")
+
+
+class RerunChain(unittest.TestCase):
+    """Góp ý 3: gom nhiều lần bấm, thay phần đã chạy lại: lịch sử hợp lệ, khối khác giữ nguyên, không chạy lại lần hai từ artifact gốc.
+    Dùng rerun_blocks.py thật trên dữ liệu tổng hợp theo lịch khối của phần smoke short 1."""
+
+    SC = os.path.join(SMOKE, "stage5_smoke_short_part1.toml")
+    NAME = "stage5_smoke_short"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        sched = os.path.join(ROOT, "scenarios", "stage5_smoke", "stage5_smoke_short_part1_schedule.csv")
+        self.jobs = [r["job_id"] for r in csv.DictReader(open(sched))]
+        self.blocks = sorted({r["block"] for r in csv.DictReader(open(sched))})
+        self.orig = self.make_part(os.path.join(self.tmp, "run1"), tag="goc")
+        shutil.copy(sched, os.path.join(self.orig, "schedule.csv"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_part(self, run, tag):
+        d = os.path.join(run, f"{self.NAME}_part1")
+        for sub in ("solutions", "checks"):
+            os.makedirs(os.path.join(d, sub), exist_ok=True)
+        with open(os.path.join(d, "results.jsonl"), "w") as f:
+            for j in self.jobs:
+                f.write(json.dumps({"_job": j, "profit": 1.0, "tag": tag}) + "\n")
+                for sub in ("solutions", "checks"):
+                    open(os.path.join(d, sub, j + ".json"), "w").write(json.dumps({"job": j, "tag": tag}))
+        return d
+
+    def rerun(self, src, run, block, reason="ha_tang: runner mất kết nối giữa chừng"):
+        d = os.path.join(self.tmp, run, f"{self.NAME}_part1")
+        shutil.copytree(src, d)
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            rerun_blocks.main(self.SC, d, reason, [block])
+        ids = [j for e in json.load(open(os.path.join(d, "rerun", "log.json"))) if e["block"] == block for j in e["jobs"]]
+        with open(os.path.join(d, "results.jsonl"), "a") as f:
+            for j in ids:
+                f.write(json.dumps({"_job": j, "profit": 2.0, "tag": run}) + "\n")
+                for sub in ("solutions", "checks"):
+                    open(os.path.join(d, sub, j + ".json"), "w").write(json.dumps({"job": j, "tag": run}))
+        return d
+
+    def collect(self, *runs):
+        return stage5_collect.collect(self.NAME, 1, os.path.join(self.tmp, "out"), [os.path.join(self.tmp, r) for r in runs])
+
+    def test_original_only(self):
+        errs, log = self.collect("run1")
+        self.assertEqual(errs, [])
+
+    def test_valid_rerun_replaces_part(self):
+        self.rerun(self.orig, "run2", self.blocks[0])
+        errs, log = self.collect("run1", "run2")
+        self.assertEqual(errs, [])
+        self.assertTrue(log[f"{self.NAME}_part1"]["chain"][-1].startswith(os.path.join(self.tmp, "run2")))
+
+    def test_chained_second_block_ok(self):
+        r2 = self.rerun(self.orig, "run2", self.blocks[0])
+        self.rerun(r2, "run3", self.blocks[1])
+        self.assertEqual(self.collect("run1", "run2", "run3")[0], [])
+
+    def test_missing_original(self):
+        self.rerun(self.orig, "run2", self.blocks[0])
+        self.assertTrue(any("thiếu artifact gốc" in e for e in self.collect("run2")[0]))
+
+    def test_second_rerun_from_original_rejected(self):
+        self.rerun(self.orig, "run2", self.blocks[0])
+        self.rerun(self.orig, "run3", self.blocks[0])  # lần hai, lại từ artifact gốc
+        self.assertTrue(self.collect("run1", "run2", "run3")[0])
+        self.rerun(self.orig, "run4", self.blocks[1])  # khối khác nhưng vẫn từ artifact gốc
+        self.assertTrue(self.collect("run1", "run2", "run4")[0])
+
+    def test_same_block_twice_rejected(self):
+        r2 = self.rerun(self.orig, "run2", self.blocks[0])
+        with self.assertRaises(SystemExit):  # rerun_blocks.py tự từ chối
+            self.rerun(r2, "run3", self.blocks[0])
+        # nhật ký giả mạo có cùng khối hai lần cũng bị gom và nghiệm thu từ chối
+        lp = os.path.join(r2, "rerun", "log.json")
+        log = json.load(open(lp))
+        r3 = os.path.join(self.tmp, "run3x", f"{self.NAME}_part1")
+        shutil.copytree(r2, r3)
+        json.dump(log + log, open(os.path.join(r3, "rerun", "log.json"), "w"))
+        self.assertTrue(self.collect("run1", "run2", "run3x")[0])
+        self.assertTrue(any("hai lần" in e for e in verify_results.rerun_log_checks(r3)))
+
+    def test_untouched_block_changed_rejected(self):
+        d = self.rerun(self.orig, "run2", self.blocks[0])
+        lines = [json.loads(x) for x in open(os.path.join(d, "results.jsonl"))]
+        rerun_ids = {j for e in json.load(open(os.path.join(d, "rerun", "log.json"))) for j in e["jobs"]}
+        other = next(r for r in lines if r["_job"] not in rerun_ids)
+        other["profit"] = 9.0
+        open(os.path.join(d, "results.jsonl"), "w").write("".join(json.dumps(r) + "\n" for r in lines))
+        self.assertTrue(any("không thuộc khối chạy lại" in e for e in self.collect("run1", "run2")[0]))
+
+    def test_original_not_preserved_rejected(self):
+        d = self.rerun(self.orig, "run2", self.blocks[0])
+        od = os.path.join(d, "rerun", "original", f"block_{self.blocks[0]}")
+        j = next(iter(os.listdir(os.path.join(od, "solutions"))))
+        open(os.path.join(od, "solutions", j), "w").write("{}")
+        self.assertTrue(any("lưu nguyên vẹn" in e for e in self.collect("run1", "run2")[0]))
+
+    def test_bad_reason_rejected(self):
+        d = self.rerun(self.orig, "run2", self.blocks[0])
+        lp = os.path.join(d, "rerun", "log.json")
+        log = json.load(open(lp))
+        log[0]["reason"] = "loi_nhuan: muốn kết quả tốt hơn"
+        json.dump(log, open(lp, "w"))
+        self.assertTrue(any("lý do" in e for e in self.collect("run1", "run2")[0]))
 
 
 if __name__ == "__main__":

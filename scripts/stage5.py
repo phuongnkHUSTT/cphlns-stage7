@@ -4,7 +4,7 @@
 Dùng:
   python3 scripts/stage5.py production       sinh scenarios/stage5/ (30 instance benchmark, seed 1–10, 3.930 lần chạy)
   python3 scripts/stage5.py smoke            sinh scenarios/stage5_smoke/ (3 instance calibration × seed 1–2, 81 lần chạy)
-  python3 scripts/stage5.py check <mode>     chỉ kiểm dữ liệu (không ghi gì)
+  python3 scripts/stage5.py check <mode>     kiểm dữ liệu và kịch bản đã commit (trùng từng byte với bộ chuẩn); không ghi gì
   python3 scripts/stage5.py pins <vrp>       kiểm SHA-256 của bản dịch <vrp> và checker so với giá trị đóng băng (preflight)
   python3 scripts/stage5.py parts <mode> <experiment> <chọn_phần>
                                              in danh sách phần (JSON) cho ma trận workflow; <chọn_phần> = all | 1-15 | 3,7,9
@@ -23,11 +23,15 @@ Tham số lấy từ biên bản đóng băng sau RC8; không đọc kết quả
 """
 import collections
 import csv
+import functools
 import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_schedule  # noqa: E402
@@ -201,6 +205,16 @@ def scenario_errors(sc):
     for key, val in (("expect_vrp_sha256", FROZEN_VRP), ("expect_checker_sha256", FROZEN_CHECKER)):
         if sc.get(key) != val:
             errs.append(f"Stage 5: {key} khác giá trị đóng băng")
+    # đối chiếu TOÀN BỘ kịch bản với bản chuẩn (τ, chính sách, H, ALNS, bảng overrun, params, cấu hình, lịch…)
+    std = canonical(mode).get(f"{sc['name']}.toml")
+    if std is None:
+        errs.append(f"Stage 5 ({mode}): không có kịch bản chuẩn tên {sc['name']}")
+    else:
+        want = tomllib.loads(std.decode())
+        got = {k: v for k, v in sc.items() if not k.startswith("_")}
+        diff = sorted(k for k in set(want) | set(got) if want.get(k) != got.get(k))
+        if diff:
+            errs.append(f"Stage 5 ({mode}): kịch bản {sc['name']} khác bản chuẩn ở {diff}")
     return errs
 
 
@@ -241,9 +255,9 @@ def to_lf(path):
     open(path, "wb").write(b.replace(b"\r\n", b"\n"))
 
 
-def write_ft(mode, budget, insts):
+def write_ft(mode, budget, insts, root=ROOT):
     M = MODES[mode]
-    out = os.path.join(ROOT, M["dir"])
+    out = os.path.join(root, M["dir"])
     name = f"{M['prefix']}_{budget}"
     cfgs, tau = configs(budget), TAU[budget]
     desc = f"Stage 5 {mode}, {budget} (tau = {tau} s), seeds {M['seeds'][0]}-{M['seeds'][-1]}"
@@ -266,22 +280,50 @@ def write_ft(mode, budget, insts):
     return len(rs.job_grid(rs.load_scenario(full)))
 
 
-def generate(mode):
+def generate(mode, root=ROOT, quiet=False):
     insts = check_data(mode)
     M = MODES[mode]
-    out = os.path.join(ROOT, M["dir"])
+    out = os.path.join(root, M["dir"])
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):
         os.remove(os.path.join(out, f))
-    n = {b: write_ft(mode, b, insts) for b in ("std", "short")}
+    n = {b: write_ft(mode, b, insts, root) for b in ("std", "short")}
     g = os.path.join(out, f"{M['prefix']}_greedy.toml")
     open(g, "w").write(text(mode, f"{M['prefix']}_greedy", f"Stage 5 {mode}, Greedy-PAR reference",
                             [{"label": "GREEDY", "methods": ["greedy"], "seeds": [1]}], insts, "fixed_iteration", None, None, None, M["seeds"]))
     n["greedy"] = len(rs.job_grid(rs.load_scenario(g)))
     if n != M["runs"]:
         raise DataError(f"số lần chạy {n} khác thiết kế {M['runs']}")
-    print(f"{mode}: {len(insts)} instance; số lần chạy {n}; tổng {sum(n.values())}; ghi vào {M['dir']}/")
+    if not quiet:
+        print(f"{mode}: {len(insts)} instance; số lần chạy {n}; tổng {sum(n.values())}; ghi vào {M['dir']}/")
     return n
+
+
+@functools.lru_cache(maxsize=None)
+def canonical(mode):
+    """Bộ kịch bản chuẩn của chế độ, sinh lại từ dữ liệu và tham số đóng băng (không ghi vào repo): {tên tệp: bytes}."""
+    tmp = tempfile.mkdtemp()
+    try:
+        generate(mode, root=tmp, quiet=True)
+        d = os.path.join(tmp, MODES[mode]["dir"])
+        return {f: open(os.path.join(d, f), "rb").read() for f in sorted(os.listdir(d))}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def check_scenarios(mode):
+    """Preflight: thư mục kịch bản đã commit phải TRÙNG TỪNG BYTE với bộ chuẩn (tham số, τ, chính sách, H, ALNS, overrun, seed,
+    instance, lịch khối); không thiếu, không thừa tệp."""
+    want = canonical(mode)
+    d = os.path.join(ROOT, MODES[mode]["dir"])
+    have = sorted(os.listdir(d)) if os.path.isdir(d) else []
+    if have != sorted(want):
+        raise DataError(f"{MODES[mode]['dir']}/: tập tệp khác bộ chuẩn (thừa {sorted(set(have) - set(want))[:5]}, "
+                        f"thiếu {sorted(set(want) - set(have))[:5]}); sinh lại bằng scripts/stage5.py {mode}")
+    bad = [f for f in have if open(os.path.join(d, f), "rb").read() != want[f]]
+    if bad:
+        raise DataError(f"{MODES[mode]['dir']}/: {len(bad)} tệp khác bộ chuẩn (đã bị sửa tay?): {bad[:5]}")
+    return len(have)
 
 
 def parts(mode, experiment, sel):
@@ -323,6 +365,8 @@ def main(argv):
         elif len(argv) == 2 and argv[0] == "check":
             insts = check_data(argv[1])
             print(f"Dữ liệu {argv[1]} đạt: {len(insts)} instance, manifest 48 instance khớp SHA đóng băng")
+            n = check_scenarios(argv[1])
+            print(f"Kịch bản {MODES[argv[1]]['dir']}/ đạt: {n} tệp trùng từng byte với bộ chuẩn (tham số đóng băng)")
         elif len(argv) == 2 and argv[0] == "pins":
             if check_pins(argv[1]):
                 print("DỪNG: SHA-256 khác giá trị đóng băng; không chạy, không cập nhật giá trị đóng băng.", file=sys.stderr)

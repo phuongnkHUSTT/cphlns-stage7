@@ -197,6 +197,11 @@ def check_preconditions(sc, args):
         build = subprocess.run(["cargo", "build", "--release", "--locked"], cwd=ROOT, capture_output=True, text=True)
         if build.returncode != 0:
             die("biên dịch thất bại:\n" + build.stderr[-3000:])
+    if sc.get("stage5_mode"):
+        import stage5  # Stage 5 v1.1.2: kịch bản phải trùng bộ chuẩn (tham số đóng băng) trước khi chạy
+        errs = stage5.scenario_errors(sc)
+        if errs:
+            die("kịch bản Stage 5 không hợp lệ:\n  " + "\n  ".join(errs))
     check_pins(sc)
     return rev
 

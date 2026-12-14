@@ -161,6 +161,23 @@ def families(T):
     return F
 
 
+def same_commit(rows, mode, head=None):
+    """Cả ba thí nghiệm cùng một commit; production: đúng commit đang lập bảng (commit đã đăng ký, không commit thêm, không sửa)."""
+    revs = {r.get("git_rev") for e in rows for r in rows[e]}
+    if len(revs) != 1 or None in revs or "" in revs:
+        raise ReportError(f"Standard, Short và Greedy không chạy trên cùng một commit: {sorted(map(str, revs))}")
+    rev = next(iter(revs))
+    if mode == "production":
+        import subprocess
+        if head is None:
+            head = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=rs.ROOT, capture_output=True, text=True).stdout.strip()
+            if subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=rs.ROOT, capture_output=True, text=True).stdout.strip():
+                head += "+dirty"
+        if rev != head:
+            raise ReportError(f"kết quả chạy trên commit {rev}, khác commit đang lập bảng {head}; lập bảng trên đúng commit production đã đăng ký")
+    return rev
+
+
 def run_family(T, insts, fam, absolute=False):
     res = [compare(T[b], a, c, insts, absolute) for _, b, a, c in fam]
     return list(zip(fam, res, holm([r["p"] for r in res])))
@@ -185,6 +202,7 @@ def main(std_dir, short_dir, greedy_dir, out=None, verify=True):
     n = {k: len(v) for k, v in rows.items()}
     if n != M["runs"]:
         raise ReportError(f"số lần chạy {n} khác thiết kế {mode} {M['runs']}")
+    rev = same_commit(rows, mode)
     want = sorted(i["path"] for i in stage5.check_data(mode))
     T = {"std": table(rows["std"]), "short": table(rows["short"])}
     G = table(rows["greedy"])
@@ -205,6 +223,7 @@ def main(std_dir, short_dir, greedy_dir, out=None, verify=True):
     if mode == "smoke":
         L += [f"> **{SMOKE}.** Chạy thử tích hợp trên {len(insts)} instance calibration × {len(M['seeds'])} seed ({total} lần chạy). "
               "Chỉ dùng để nghiệm thu quy trình; mọi con số dưới đây không được trích dẫn.", ""]
+    L += [f"Commit `{rev}` (chung cho Std, Short, Greedy)."]
     L += [f"Chế độ `{mode}`; {total} lần chạy (Std {n['std']}, Short {n['short']}, Greedy {n['greedy']}); bản dịch `vrp` "
           f"{stage5.FROZEN_VRP[:12]}…, checker {stage5.FROZEN_CHECKER[:12]}… (đã nghiệm thu từng thư mục); scipy {scipy.__version__}"
           + ("" if scipy.__version__ == SCIPY_PIN else f" (KHÁC bản ghim {SCIPY_PIN})") + ".",

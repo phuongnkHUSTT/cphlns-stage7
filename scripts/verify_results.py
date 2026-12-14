@@ -80,8 +80,13 @@ def main(scenario, out_dir):
     errors += integrity_checks(sc, out_dir, rows, ids, {rs.job_id(*g): g for g in grid})
     errors += rc8_checks(sc, out_dir, rows, ids)
     if sc.get("stage5_mode"):
-        import stage5  # noqa: E402  (Stage 5 v1.1.2: kịch bản chính thức phải đúng 30 instance benchmark, seed 1–10)
+        import stage5  # noqa: E402  (Stage 5 v1.1.2: kịch bản phải trùng bản chuẩn — tập instance, seed, mọi tham số đóng băng)
         errors += stage5.scenario_errors(sc)
+        kept = os.path.join(out_dir, "scenario.toml")
+        std = stage5.canonical(sc["stage5_mode"]).get(f"{sc['name']}.toml")
+        if not os.path.exists(kept) or open(kept, "rb").read() != std:
+            errors.append("scenario.toml lưu cùng kết quả không trùng kịch bản chuẩn")
+    errors += rerun_log_checks(out_dir)
     if errors:
         for e in errors[:100]:
             print("LỖI:", e)
@@ -215,6 +220,34 @@ def integrity_checks(sc, out_dir, rows, ids, grid_of):
         for k in need:
             if r.get(k, "") in ("", None):
                 errors.append(f"{jid}: thiếu bộ đếm bắt buộc {k}")
+    return errors
+
+
+def rerun_log_checks(out_dir):
+    """Nhật ký chạy lại: mỗi khối tối đa một lần, lý do hợp lệ, kết quả gốc của mọi lần chạy trong khối được lưu."""
+    log_path = os.path.join(out_dir, "rerun", "log.json")
+    if not os.path.exists(log_path):
+        return []
+    errors, seen = [], set()
+    try:
+        log = json.load(open(log_path))
+    except ValueError:
+        return ["rerun/log.json hỏng"]
+    for e in log:
+        b = e.get("block")
+        if b in seen:
+            errors.append(f"nhật ký chạy lại: khối {b} xuất hiện hai lần")
+        seen.add(b)
+        if not str(e.get("reason", "")).startswith(("overrun:", "ha_tang:")):
+            errors.append(f"nhật ký chạy lại: khối {b} có lý do không hợp lệ")
+        orig = os.path.join(out_dir, "rerun", "original", f"block_{b}", "results.jsonl")
+        try:
+            kept = {json.loads(x)["_job"] for x in open(orig) if x.strip()}
+        except (OSError, ValueError, KeyError):
+            errors.append(f"nhật ký chạy lại: thiếu hoặc hỏng kết quả gốc của khối {b}")
+            continue
+        if set(e.get("jobs", [])) - kept:
+            errors.append(f"nhật ký chạy lại: khối {b} thiếu kết quả gốc của {sorted(set(e['jobs']) - kept)[:3]}")
     return errors
 
 
