@@ -58,3 +58,10 @@ Gửi artifact `stage5_smoke_greedy`, `stage5_smoke_short-final-…`, `stage5_sm
 
 Bước preflight dừng ngay nếu SHA-256 bản dịch hoặc checker khác giá trị đóng băng, hoặc dữ liệu không khớp manifest 48 instance:
 gửi nguyên log, không sửa gì.
+
+**Khi GitHub gián đoạn** (một phần ✗ đỏ hoặc bị huỷ giữa chừng): không bấm "Re-run". Gửi Claude log và artifact của phần đó.
+- Artifact phần đó vẫn có (thiếu một số lần chạy): chạy lại TOÀN BỘ các khối có lần chạy bị thiếu, lý do `ha_tang: …`
+  (ô `rerun` = `<phần>:<khối>,<khối>`, `rerun_from` = run ID gốc), rồi ghép với `merge_runs` = run ID gốc.
+- Không có artifact nào của phần đó (runner mất hẳn): chạy riêng phần đó bằng `parts = <phần>` ở một lần bấm mới, rồi ghép với
+  `merge_runs` = run ID gốc (không ghi run có artifact dở dang).
+

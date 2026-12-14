@@ -11,10 +11,15 @@ Với mỗi phần k, chuỗi artifact của phần đó qua các lần bấm ph
     không thể chạy lại lần hai từ artifact gốc khi đã có một lần chạy lại;
   - các khối KHÔNG được chạy lại giữ nguyên từng dòng kết quả, lời giải và báo cáo checker (so SHA-256) của artifact trước;
   - kết quả gốc của khối chạy lại được lưu nguyên vẹn ở rerun/original/block_<b>/ (trùng dòng và tệp của artifact trước);
-  - lý do chạy lại bắt đầu bằng "overrun:" hoặc "ha_tang:".
+  - lý do chạy lại bắt đầu bằng "overrun:" hoặc "ha_tang:";
+  - GitHub gián đoạn (artifact trước thiếu một hoặc nhiều lần chạy): chỉ được bù bằng cách chạy lại TOÀN BỘ các khối có lần chạy bị
+    thiếu, lý do "ha_tang:"; kết quả gốc của khối đó là các lần chạy đã có (có thể rỗng). Lần chạy mới xuất hiện ngoài các khối khai báo
+    chạy lại (ví dụ bị --resume chạy bù âm thầm) hoặc lần chạy bị mất → dừng. Khối khai báo "overrun:" phải có đủ kết quả gốc;
+  - artifact cuối của chuỗi phải đủ mọi lần chạy trong lịch khối (schedule.csv) của phần.
 Phần được chọn là artifact cuối của chuỗi (toàn bộ kết quả lần chạy lại hợp lệ, không chọn kết quả tốt hơn). Ghi <thư_mục_ra>/<tên>_part<k>
 và nhật ký gom <thư_mục_ra>/collect_log.json. Sai bất kỳ điều kiện nào → in lỗi, thoát 1.
 """
+import csv
 import hashlib
 import json
 import os
@@ -64,8 +69,12 @@ def check_step(prev, cur):
             errs.append(f"{cur}: khối {e['block']}: lý do chạy lại không hợp lệ ({e.get('reason')!r})")
     jp, jc = jsonl(os.path.join(prev, "results.jsonl")), jsonl(os.path.join(cur, "results.jsonl"))
     rerun_jobs = {j for e in new for j in e["jobs"]}
-    if set(jp) != set(jc):
-        errs.append(f"{cur}: tập lần chạy khác artifact trước")
+    lost = sorted(set(jp) - set(jc))
+    if lost:
+        errs.append(f"{cur}: mất {len(lost)} lần chạy so với artifact trước: {lost[:3]}")
+    extra = sorted(set(jc) - set(jp) - rerun_jobs)
+    if extra:
+        errs.append(f"{cur}: {len(extra)} lần chạy mới nằm ngoài các khối khai báo chạy lại (chạy bù không khai báo): {extra[:3]}")
     for jid in sorted(set(jp) & set(jc)):
         if jid in rerun_jobs:
             continue
@@ -76,12 +85,22 @@ def check_step(prev, cur):
         if not os.path.isdir(od):
             errs.append(f"{cur}: thiếu kết quả gốc của khối {e['block']}")
             continue
-        orig = jsonl(os.path.join(od, "results.jsonl"))
+        orig = jsonl(os.path.join(od, "results.jsonl")) if os.path.exists(os.path.join(od, "results.jsonl")) else {}
+        if set(orig) - set(e["jobs"]):
+            errs.append(f"{cur}: khối {e['block']}: kết quả gốc chứa lần chạy ngoài khối")
+        missing = [j for j in e["jobs"] if j not in jp]
+        if missing and not str(e.get("reason", "")).startswith("ha_tang:"):
+            errs.append(f"{cur}: khối {e['block']} thiếu {len(missing)} kết quả gốc nhưng lý do không phải ha_tang: (overrun cần đủ kết quả gốc)")
         for jid in e["jobs"]:
             if jid not in jp:
-                errs.append(f"{cur}: khối {e['block']}: {jid} không có trong artifact trước")
-            elif orig.get(jid) != jp[jid] or files(od, jid) != files(prev, jid):
+                if jid in orig:
+                    errs.append(f"{cur}: khối {e['block']}: {jid} có trong 'kết quả gốc' nhưng không có trong artifact trước")
+                continue  # lần chạy bị thiếu do gián đoạn: không có kết quả gốc để lưu
+            if orig.get(jid) != jp[jid] or files(od, jid) != files(prev, jid):
                 errs.append(f"{cur}: khối {e['block']}: kết quả gốc của {jid} không được lưu nguyên vẹn")
+        not_rerun = [j for j in e["jobs"] if j not in jc]
+        if not_rerun:
+            errs.append(f"{cur}: khối {e['block']} khai báo chạy lại nhưng thiếu {len(not_rerun)} lần chạy: {not_rerun[:3]}")
     for b in old_blocks:  # kết quả gốc của các lần chạy lại trước phải được mang theo nguyên vẹn
         a, c = os.path.join(prev, "rerun", "original", f"block_{b}"), os.path.join(cur, "rerun", "original", f"block_{b}")
         fa = {os.path.relpath(os.path.join(r, f), a): sha(os.path.join(r, f)) for r, _, fs in os.walk(a) for f in fs}
@@ -106,6 +125,17 @@ def collect(name, nparts, out, runs):
         step_errs = []
         for prev, cur in zip(chain, chain[1:]):
             step_errs += check_step(prev, cur)
+        sched = os.path.join(chain[-1], "schedule.csv")
+        if not os.path.exists(sched):
+            step_errs.append(f"{part}: thiếu schedule.csv trong {chain[-1]}")
+        else:
+            want = {r["job_id"] for r in csv.DictReader(open(sched))}
+            have = set(jsonl(os.path.join(chain[-1], "results.jsonl")))
+            if want - have:
+                step_errs.append(f"{part}: chưa đủ — thiếu {len(want - have)} lần chạy (GitHub gián đoạn?); chạy lại toàn bộ các khối "
+                                 f"có lần chạy bị thiếu với lý do ha_tang: ({sorted(want - have)[:3]})")
+            if have - want:
+                step_errs.append(f"{part}: có lần chạy ngoài lịch: {sorted(have - want)[:3]}")
         errs += step_errs
         if step_errs:
             continue

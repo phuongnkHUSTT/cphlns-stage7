@@ -224,7 +224,8 @@ def integrity_checks(sc, out_dir, rows, ids, grid_of):
 
 
 def rerun_log_checks(out_dir):
-    """Nhật ký chạy lại: mỗi khối tối đa một lần, lý do hợp lệ, kết quả gốc của mọi lần chạy trong khối được lưu."""
+    """Nhật ký chạy lại: mỗi khối tối đa một lần, lý do hợp lệ, kết quả gốc của mọi lần chạy đã có trong khối được lưu (kèm lời giải và
+    báo cáo checker). Khối gốc thiếu lần chạy (GitHub gián đoạn) chỉ chấp nhận với lý do ha_tang:."""
     log_path = os.path.join(out_dir, "rerun", "log.json")
     if not os.path.exists(log_path):
         return []
@@ -240,14 +241,28 @@ def rerun_log_checks(out_dir):
         seen.add(b)
         if not str(e.get("reason", "")).startswith(("overrun:", "ha_tang:")):
             errors.append(f"nhật ký chạy lại: khối {b} có lý do không hợp lệ")
-        orig = os.path.join(out_dir, "rerun", "original", f"block_{b}", "results.jsonl")
-        try:
-            kept = {json.loads(x)["_job"] for x in open(orig) if x.strip()}
-        except (OSError, ValueError, KeyError):
-            errors.append(f"nhật ký chạy lại: thiếu hoặc hỏng kết quả gốc của khối {b}")
+        od = os.path.join(out_dir, "rerun", "original", f"block_{b}")
+        orig = os.path.join(od, "results.jsonl")
+        if not os.path.isdir(od):
+            errors.append(f"nhật ký chạy lại: thiếu thư mục kết quả gốc của khối {b}")
             continue
-        if set(e.get("jobs", [])) - kept:
-            errors.append(f"nhật ký chạy lại: khối {b} thiếu kết quả gốc của {sorted(set(e['jobs']) - kept)[:3]}")
+        try:
+            lines = [json.loads(x) for x in open(orig) if x.strip()] if os.path.exists(orig) else []
+            kept = {r["_job"] for r in lines}
+            ok_jobs = {r["_job"] for r in lines if r.get("status") == "ok"}
+        except (OSError, ValueError, KeyError):
+            errors.append(f"nhật ký chạy lại: hỏng kết quả gốc của khối {b}")
+            continue
+        jobs = set(e.get("jobs", []))
+        if kept - jobs:
+            errors.append(f"nhật ký chạy lại: kết quả gốc của khối {b} chứa lần chạy ngoài khối")
+        if jobs - kept and not str(e.get("reason", "")).startswith("ha_tang:"):
+            # gián đoạn hạ tầng có thể làm khối gốc thiếu lần chạy (lưu được bao nhiêu thì lưu); overrun phải có đủ kết quả gốc
+            errors.append(f"nhật ký chạy lại: khối {b} thiếu kết quả gốc của {sorted(jobs - kept)[:3]} (chỉ chấp nhận với lý do ha_tang:)")
+        for jid in ok_jobs:
+            for sub in ("solutions", "checks"):
+                if not os.path.exists(os.path.join(od, sub, jid + ".json")):
+                    errors.append(f"nhật ký chạy lại: khối {b}: thiếu {sub} gốc của {jid}")
     return errors
 
 

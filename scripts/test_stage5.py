@@ -380,12 +380,25 @@ class RerunChain(unittest.TestCase):
             os.makedirs(os.path.join(d, sub), exist_ok=True)
         with open(os.path.join(d, "results.jsonl"), "w") as f:
             for j in self.jobs:
-                f.write(json.dumps({"_job": j, "profit": 1.0, "tag": tag}) + "\n")
+                f.write(json.dumps({"_job": j, "status": "ok", "profit": 1.0, "tag": tag}) + "\n")
                 for sub in ("solutions", "checks"):
                     open(os.path.join(d, sub, j + ".json"), "w").write(json.dumps({"job": j, "tag": tag}))
         return d
 
-    def rerun(self, src, run, block, reason="ha_tang: runner mất kết nối giữa chừng"):
+    def block_jobs(self, b):
+        sched = os.path.join(self.orig, "schedule.csv")
+        return [r["job_id"] for r in csv.DictReader(open(sched)) if r["block"] == b]
+
+    def drop(self, d, jobs):
+        """Mô phỏng GitHub gián đoạn: các lần chạy `jobs` không có kết quả (dòng JSONL, lời giải, báo cáo checker)."""
+        p = os.path.join(d, "results.jsonl")
+        keep = [x for x in open(p) if json.loads(x)["_job"] not in set(jobs)]
+        open(p, "w").write("".join(keep))
+        for j in jobs:
+            for sub in ("solutions", "checks"):
+                os.remove(os.path.join(d, sub, j + ".json"))
+
+    def rerun(self, src, run, block, reason="ha_tang: runner mất kết nối giữa chừng", skip=(), extra=()):
         d = os.path.join(self.tmp, run, f"{self.NAME}_part1")
         shutil.copytree(src, d)
         import contextlib
@@ -394,8 +407,8 @@ class RerunChain(unittest.TestCase):
             rerun_blocks.main(self.SC, d, reason, [block])
         ids = [j for e in json.load(open(os.path.join(d, "rerun", "log.json"))) if e["block"] == block for j in e["jobs"]]
         with open(os.path.join(d, "results.jsonl"), "a") as f:
-            for j in ids:
-                f.write(json.dumps({"_job": j, "profit": 2.0, "tag": run}) + "\n")
+            for j in [x for x in ids if x not in skip] + list(extra):
+                f.write(json.dumps({"_job": j, "status": "ok", "profit": 2.0, "tag": run}) + "\n")
                 for sub in ("solutions", "checks"):
                     open(os.path.join(d, sub, j + ".json"), "w").write(json.dumps({"job": j, "tag": run}))
         return d
@@ -465,6 +478,65 @@ class RerunChain(unittest.TestCase):
         log[0]["reason"] = "loi_nhuan: muốn kết quả tốt hơn"
         json.dump(log, open(lp, "w"))
         self.assertTrue(any("lý do" in e for e in self.collect("run1", "run2")[0]))
+
+
+class InterruptedOriginal(RerunChain):
+    """GitHub gián đoạn làm khối gốc thiếu một hoặc nhiều lần chạy (kế thừa dữ liệu tổng hợp và cách chạy lại thật của RerunChain)."""
+
+    def test_partial_block_rerun_ha_tang_ok(self):
+        b = self.blocks[1]
+        self.drop(self.orig, self.block_jobs(b)[-2:])  # gián đoạn giữa khối: mất 2 lần chạy cuối
+        d = self.rerun(self.orig, "run2", b)
+        self.assertEqual(self.collect("run1", "run2")[0], [])
+        self.assertEqual(verify_results.rerun_log_checks(d), [])
+        kept = os.path.join(d, "rerun", "original", f"block_{b}", "results.jsonl")
+        self.assertEqual(len(open(kept).read().splitlines()), len(self.block_jobs(b)) - 2)  # lưu đúng các lần chạy đã có
+
+    def test_whole_block_missing_rerun_ha_tang_ok(self):
+        b = self.blocks[1]
+        self.drop(self.orig, self.block_jobs(b))
+        d = self.rerun(self.orig, "run2", b)
+        self.assertEqual(self.collect("run1", "run2")[0], [])
+        self.assertEqual(verify_results.rerun_log_checks(d), [])
+
+    def test_missing_original_with_overrun_reason_rejected(self):
+        b = self.blocks[1]
+        self.drop(self.orig, self.block_jobs(b)[-1:])
+        d = self.rerun(self.orig, "run2", b, reason="overrun: max vượt 25% ngân sách ở lần họp 12")
+        self.assertTrue(any("overrun cần đủ" in e for e in self.collect("run1", "run2")[0]))
+        self.assertTrue(any("chỉ chấp nhận với lý do ha_tang" in e for e in verify_results.rerun_log_checks(d)))
+
+    def test_incomplete_part_without_rerun_rejected(self):
+        self.drop(self.orig, self.block_jobs(self.blocks[1])[-1:])
+        self.assertTrue(any("chưa đủ" in e for e in self.collect("run1")[0]))
+
+    def test_silent_fill_outside_declared_blocks_rejected(self):
+        b0, b1 = self.blocks[0], self.blocks[1]
+        miss = self.block_jobs(b1)[-1:]
+        self.drop(self.orig, miss)
+        self.rerun(self.orig, "run2", b0, extra=miss)  # chạy lại khối 0, nhưng --resume bù âm thầm lần chạy thiếu ở khối 1
+        self.assertTrue(any("ngoài các khối khai báo" in e for e in self.collect("run1", "run2")[0]))
+
+    def test_rerun_still_incomplete_rejected(self):
+        b = self.blocks[1]
+        self.drop(self.orig, self.block_jobs(b)[-2:])
+        self.rerun(self.orig, "run2", b, skip=self.block_jobs(b)[-1:])  # lần chạy lại cũng bị gián đoạn
+        errs = self.collect("run1", "run2")[0]
+        self.assertTrue(any("thiếu 1 lần chạy" in e for e in errs) and any("chưa đủ" in e for e in errs), errs)
+
+    def test_interrupted_then_second_rerun_chain_ok(self):
+        b0, b1 = self.blocks[0], self.blocks[1]
+        self.drop(self.orig, self.block_jobs(b1)[-1:])
+        r2 = self.rerun(self.orig, "run2", b0, reason="overrun: max vượt 25% ngân sách ở lần họp 7")
+        self.assertTrue(any("chưa đủ" in e for e in self.collect("run1", "run2")[0]))  # khối 1 vẫn thiếu
+        self.rerun(r2, "run3", b1)
+        self.assertEqual(self.collect("run1", "run2", "run3")[0], [])
+
+    def test_lost_job_rejected(self):
+        d = self.rerun(self.orig, "run2", self.blocks[0])
+        other = self.block_jobs(self.blocks[1])[0]
+        self.drop(d, [other])
+        self.assertTrue(any("mất 1 lần chạy" in e for e in self.collect("run1", "run2")[0]))
 
 
 if __name__ == "__main__":

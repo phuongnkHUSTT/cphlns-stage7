@@ -167,10 +167,11 @@ Theo 8 đề nghị và 6 lưu ý của đồng nghiệp. SHA-256 bản dịch `
 | `verify_results.py` | `commitment_violations = 0`; số đọc nghiêm ngặt; từ chối bản ghi trùng/hỏng trong JSONL; nguồn gốc từng dòng; đối chiếu kịch bản Stage 5 với manifest |
 | `stage5_report.py` | cổng production (30 instance, 10 seed, 3.930 lần), nhãn SMOKE, lợi nhuận mốc dương, RQ1 `plan_*` + `final_*`, bảng cơ chế JCAR, Phụ lục A (Δ tuyệt đối), B (từng instance), C (runner) |
 | `stage5.yml` | `mode`; preflight biên dịch một lần và kiểm SHA; chạy theo nhóm phần; ghép nhiều lần bấm; chạy lại khối; `report` |
-| Kiểm thử | `test_stage5.py` (40 test), thêm vào `make test` |
+| Kiểm thử | `test_stage5.py` (57 test), thêm vào `make test` |
 | Kịch bản | `scenarios/stage5_smoke/` (81 lần) |
 | Sau smoke trên GitHub | sửa bước `report` của `stage5.yml` (`|| true` khi dò thư mục kết quả); dòng chú thích đăng ký workflow; ghim scipy 1.14.1 (bảng production từ chối phiên bản khác: p-value khi có hoà/0 phụ thuộc phiên bản); 26 test |
 | Nghiệm thu của đồng nghiệp | (1) `stage5.py`: kịch bản Stage 5 phải TRÙNG bản chuẩn sinh lại từ tham số đóng băng (mọi khoá: τ, chính sách, H, ALNS, `[overrun]`, params, cấu hình, lịch); `check` so từng byte thư mục kịch bản trong preflight; `run_scenario.py` từ chối kịch bản Stage 5 sai trước khi chạy; `verify_results.py` đối chiếu cả `scenario.toml` lưu cùng kết quả. (2) `stage5_report.py`: Std, Short, Greedy cùng một commit; production phải đúng commit đang lập bảng, không có thay đổi chưa commit. (3) `stage5_collect.py`: gom nhiều lần bấm, kiểm chuỗi chạy lại (bản gốc bắt buộc, mỗi lần chạy lại dẫn xuất từ artifact ngay trước, mỗi khối tối đa một lần, khối khác giữ nguyên từng dòng/tệp, kết quả gốc lưu nguyên vẹn, lý do hợp lệ); `verify_results.py` kiểm nhật ký chạy lại. 40 test |
+| GitHub gián đoạn | `stage5_collect.py`, `verify_results.py`: khối gốc thiếu một hoặc nhiều lần chạy (kể cả cả khối) được bù bằng chạy lại TOÀN BỘ khối với lý do `ha_tang:` (kết quả gốc là các lần chạy đã có); `overrun:` vẫn cần đủ kết quả gốc; lần chạy mới ngoài khối khai báo, lần chạy bị mất, khối chạy lại vẫn thiếu, phần cuối chưa đủ lịch → dừng. 57 test (thêm 8) |
 
 ## v1.1-rc8 (12/12/2026) — nhánh bổ sung trong ALNS-DAOB: ALNS-M5, ALNS-M2, ALNS-JCAR (đặc tả RC8 v1.2.1)
 
