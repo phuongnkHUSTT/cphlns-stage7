@@ -27,6 +27,8 @@ jobs:
           nproc; grep -m1 "model name" /proc/cpuinfo || true
       - name: Kiểm tra checksum dữ liệu calibration
         run: cd dataset/solomon_v3/calibration && sed 's|dataset/solomon_v3/calibration/||' SHA256SUMS_ban_giao.txt | grep '\.json$' | sha256sum -c -
+      - name: Cài scipy đóng băng (1.14.1)
+        run: pip install --break-system-packages scipy==1.14.1 || pip install scipy==1.14.1
       - name: Kiểm thử
         run: make test 2>&1 | tee test.log
       - name: Hồi quy với v1.0

@@ -1,3 +1,4 @@
+# dang ky workflow tren repo sinh vien
 # dang ky workflow tren repo moi
 # Stage 5 v1.1.2: đánh giá chính thức (production, 30 instance benchmark) và chạy thử tích hợp (smoke, 3 instance calibration).
 # production CHỈ chạy sau khi ký biên bản đóng băng và đã commit dataset/solomon_v3/benchmark/ + scenarios/stage5/ (sinh bằng
