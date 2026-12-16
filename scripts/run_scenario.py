@@ -48,7 +48,9 @@ PARAM_KEYS = {"gamma": "gamma", "n_jcar": "njcar", "n_anc": "nanc", "k": "k", "d
               # rc8: nhánh bổ sung của ALNS (0 Off, 5 M5, 2 M2, 4 M4) và ngưỡng H
               "alns_branch": "alns_branch", "alns_h": "alns_h",
               # Stage 6: cách tái thiết trong khung ALNS (0 V0 DAOB, 1 V1 tích hợp, 2 V2 cam kết trước, 3 V3 Greedy/Regret+PAR, 4 V4 R1/R2/R3+PAR)
-              "alns_repair": "alns_repair"}
+              "alns_repair": "alns_repair",
+              # RC9.0: khảo sát cơ hội tái phân công (chỉ đọc bản sao của BEST)
+              "audit": "audit"}
 POLICY_LABELS = {0: "fully_flexible", 1: "mode_fixed", 2: "vehicle_fixed"}
 CSV_FIRST = ["scenario", "config", "instance", "method", "seed", "status", "check_errors", "error",
              "profit", "value", "cost", "accepted", "rejected"]
@@ -204,6 +206,11 @@ def check_preconditions(sc, args):
         errs = stage5.scenario_errors(sc)
         if errs:
             die("kịch bản Stage 5 không hợp lệ:\n  " + "\n  ".join(errs))
+    if sc.get("rc9_audit"):
+        import rc9_audit  # RC9.0: kịch bản phải trùng bộ chuẩn
+        errs = rc9_audit.scenario_errors(sc)
+        if errs:
+            die("kịch bản RC9.0 không hợp lệ:\n  " + "\n  ".join(errs))
     if sc.get("stage6_mode"):
         import stage6  # Stage 6 v1.0: kịch bản phải trùng bộ chuẩn và đã ghim bản dịch Stage 6
         errs = stage6.scenario_errors(sc)

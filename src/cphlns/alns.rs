@@ -275,6 +275,12 @@ fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64, nbc: &mut
     }
 }
 
+/// RC9.0: một lượt Greedy ITSR-2 trên lời giải hoàn chỉnh (đúng hàm sửa chữa của ALNS đóng băng, tham lam, RIPP-2, ITSR-2): chèn
+/// lần lượt đơn mới chưa xếp có `v − ΔC > ε_P` cho tới khi không còn. Dùng cho khảo sát `audit` (không gọi trong tìm kiếm).
+pub(crate) fn greedy_itsr2(state: &mut VRPState, eps: f64) {
+    let _ = repair(state, false, Policies { rrp1: false, ripp1: false, itsr1: false, admit_new: true }, eps, &mut 0);
+}
+
 /// Stage 6: bước sửa chữa của vòng phá huỷ–sửa chữa thường theo `mode`, toán tử thứ `r` của bánh xe roulette (V0–V3: `0` tham lam,
 /// `1` regret-2; V4: `0` R1, `1` R2, `2` R3 của CP-HLNS). `Done` = mọi cam kết đã được khôi phục. V3, V4 chưa nhận đơn mới ở bước này:
 /// phía gọi kiểm hạn chót rồi gọi `admit_after_repair` (cùng thứ tự với CP-HLNS: hạn chót → PAR → `local_improve`).

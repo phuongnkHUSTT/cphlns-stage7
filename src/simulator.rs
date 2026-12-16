@@ -117,6 +117,8 @@ pub struct Simulator {
     pub plan_log: Option<Vec<serde_json::Value>>,
     /// rc6: xe phục vụ từng yêu cầu trong kế hoạch công bố gần nhất.
     published: Vec<Option<(VehicleType, usize)>>,
+    /// RC9.0: khi `Some`, khảo sát cơ hội tái phân công trên bản sao của BEST sau mỗi lần họp (không đổi quỹ đạo).
+    pub audit: Option<crate::audit::Auditor>,
 }
 
 /// Mọi làn xe của một lời giải dưới dạng JSON (nút `0` là kho, nút `i + 1` là yêu cầu `i`).
@@ -184,6 +186,7 @@ impl Simulator {
             file_delta: data.decision_interval,
             plan_log: None,
             published,
+            audit: None,
         }
     }
 
@@ -416,6 +419,15 @@ impl Simulator {
         self.state = best;
         self.stats.search.add(&s);
 
+        // RC9.0: khảo sát trên bản sao của BEST, trước `finalize_admissions`, ngoài hạn chót; thời gian khảo sát không tính vào
+        // `seconds` của lần họp và được trừ khỏi `sim_seconds`.
+        let mut audit_secs = 0.0;
+        if let Some(a) = self.audit.as_mut() {
+            let t = std::time::Instant::now();
+            a.audit_epoch(&self.state, &self.params, self.stats.epochs);
+            audit_secs = t.elapsed().as_secs_f64();
+        }
+
         // Bước 6: đơn mới nằm trong `S^best` thành cam kết, còn lại bị từ chối vĩnh viễn.
         let (accepted, rejected) = self.state.finalize_admissions();
         self.stats.accepted += accepted;
@@ -485,7 +497,7 @@ impl Simulator {
             }
         }
         if let Some(rec) = self.stats.epoch_log.last_mut() {
-            rec.sim_seconds = sim_started.elapsed().as_secs_f64();
+            rec.sim_seconds = sim_started.elapsed().as_secs_f64() - audit_secs;
         }
     }
 }

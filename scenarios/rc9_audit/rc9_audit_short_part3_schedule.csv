@@ -1,0 +1,4 @@
+order,block,instance,seed,budget,offset,position,config,method,job_id
+6,6,dataset/solomon_v3/calibration/C202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,0,0,A0_AUDIT_short,alns,A0_AUDIT_short__C202_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+7,7,dataset/solomon_v3/calibration/C202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,0,0,A0_AUDIT_short,alns,A0_AUDIT_short__C202_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+8,8,dataset/solomon_v3/calibration/C202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,3,0.2,0,0,A0_AUDIT_short,alns,A0_AUDIT_short__C202_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s3

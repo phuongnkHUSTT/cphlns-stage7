@@ -22,7 +22,7 @@ PILOTS = ["C101", "C201", "R101", "R201", "RC101", "RC201"]
 COMMON = ["gamma=0.25", "njcar=27", "nanc=8", "k=4", "policy=0"]
 ALNS = ["arho=0.3", "aseg=100", "aeta=0.8", "adelta=100", "ameta=1", "alns_branch=0"]
 METHODS = {"V0_DAOB": ["method=alns"] + ALNS, "V5_CPHLNS": ["method=full"]}
-NEW_KEYS = ("alns_repair", "alns_repair_label")
+NEW_KEYS = ("alns_repair", "alns_repair_label")  # cộng mọi khoá bắt đầu bằng s6_ (Stage 6) và audit (RC9.0)
 
 
 def timing_key(k):
@@ -32,7 +32,8 @@ def timing_key(k):
 def strip(x, new=False):
     """Bỏ trường thời gian (và trường mới của Stage 6 nếu `new`) ở mọi cấp."""
     if isinstance(x, dict):
-        return {k: strip(v, new) for k, v in x.items() if not timing_key(k) and not (new and (k in NEW_KEYS or k.startswith("s6_")))}
+        return {k: strip(v, new) for k, v in x.items()
+                if not timing_key(k) and not (new and (k in NEW_KEYS or k.startswith("s6_") or k.startswith("audit")))}
     if isinstance(x, list):
         return [strip(v, new) for v in x]
     return x
@@ -80,6 +81,7 @@ def main(argv):
     ap.add_argument("out")
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", default="1,2,3")
+    ap.add_argument("--new-args", default="", help="tham số thêm cho bản mới, ví dụ 'audit=1' (RC9.0)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     seeds = [int(s) for s in a.seeds.split(",")]
@@ -91,7 +93,8 @@ def main(argv):
                 sols = {}
                 for tag, binary in (("frozen", a.frozen), ("new", a.new)):
                     sol = os.path.join(a.out, f"{label}__{fam}__s{seed}__{tag}.json")
-                    cmd = [binary, "--run", inst] + margs + COMMON + [f"iters={a.iters}", f"seed={seed}", f"out={sol}"]
+                    extra = a.new_args.split() if tag == "new" else []
+                    cmd = [binary, "--run", inst] + margs + COMMON + [f"iters={a.iters}", f"seed={seed}", f"out={sol}"] + extra
                     r = subprocess.run(cmd, capture_output=True, text=True)
                     if r.returncode != 0:
                         print(f"LỖI chạy {tag}: {' '.join(cmd)}\n{r.stderr[-500:]}", file=sys.stderr)
@@ -105,12 +108,12 @@ def main(argv):
                 bad += d is not None
                 print(f"{label:10s} {fam:6s} s{seed}: {'TRÙNG TỪNG BIT' if d is None else 'KHÁC ' + d}  "
                       f"(lợi nhuận {s['profit']:.4f}, {s['iterations']} vòng)", flush=True)
-    res = {"frozen_vrp_sha256": sha(a.frozen), "new_vrp_sha256": sha(a.new), "iters": a.iters, "seeds": seeds, "runs": len(rows),
+    res = {"frozen_vrp_sha256": sha(a.frozen), "new_vrp_sha256": sha(a.new), "new_args": a.new_args, "iters": a.iters, "seeds": seeds, "runs": len(rows),
            "identical": len(rows) - bad, "rows": rows}
     json.dump(res, open(os.path.join(a.out, "stage6_regress.json"), "w"), indent=1, ensure_ascii=False)
-    print(f"\nHồi quy Stage 6: {len(rows) - bad}/{len(rows)} lần chạy trùng từng bit với bản đóng băng "
-          f"(V0 ALNS-DAOB và V5 CP-HLNS, fixed-iteration {a.iters} vòng/epoch)")
-    print(f"bản đóng băng {res['frozen_vrp_sha256']}\nbản Stage 6   {res['new_vrp_sha256']}")
+    print(f"\nHồi quy: {len(rows) - bad}/{len(rows)} lần chạy trùng từng bit với bản đóng băng "
+          f"(V0 ALNS-DAOB và V5 CP-HLNS, fixed-iteration {a.iters} vòng/epoch{', bản mới thêm ' + a.new_args if a.new_args else ''})")
+    print(f"bản đóng băng {res['frozen_vrp_sha256']}\nbản mới       {res['new_vrp_sha256']}")
     return 0 if bad == 0 else 1
 
 

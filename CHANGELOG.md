@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1-rc9.0 — 16/12/2026
+
+RC9.0 (đặc tả RC9.0 v1.0): khảo sát cơ hội tái phân công cam kết trước khi viết heuristic RC9.1. Không đổi tìm kiếm.
+
+- `audit=1`: sau mỗi `solve_epoch`, trước `finalize_admissions`, khảo sát trên bản sao của BEST: S1 (Greedy ITSR-2), S2 (lặp
+  Greedy ITSR-2 + `local_improve`), S3 (phép CRA tốt nhất: dời một cam kết sang xe khác rồi chèn một đơn mới, lặp với S2), S3-FI
+  (phép CRA đầu tiên, có mốc thời gian). Khoá `audit_*` và phần `audit` trong lời giải chỉ có khi audit=1.
+- Kịch bản `scenarios/rc9_audit/` (12 calibration × seed 1–3 × Short/Standard = 72 lần), báo cáo `rc9_audit_report.py` với quy
+  tắc GO / REVIEW / NO-GO chốt trước, workflow `rc9_audit` (check / run).
+- Hồi quy: audit=0 và audit=1 trùng từng bit với bản Stage 5 đóng băng ở fixed-iteration.
+
 ## v1.1-stage6.0 — 16/12/2026
 
 Stage 6 (đặc tả Stage 6 v1.0): phân tích cơ chế tái thiết sau Stage 5. Sáu cấu hình V0–V5 từ ALNS-DAOB gốc tới CP-HLNS gốc;

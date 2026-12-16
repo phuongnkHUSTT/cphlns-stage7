@@ -1,0 +1,40 @@
+# RC9.0 v1.0 (khảo sát cơ hội tái phân công, short) — sinh bởi scripts/rc9_audit.py; KHÔNG sửa tay
+name = "rc9_audit_short_part7"
+description = "RC9.0 opportunity audit, A0 = DAOB_FF_short + audit=1, calibration, seeds 1-3"
+rc9_audit = "short"
+budget_mode = "fixed_time"
+time_limit = 0.2
+seeds = [1, 2, 3]
+methods = ["alns"]
+keep_solutions = true
+jobs = 1
+output_dir = "results/rc9_audit_short_part7"
+expect_checker_sha256 = "b332aca659645313b10d19d9d5b183272e800e9edac6145fd59cee2604612d7c"
+schedule = "scenarios/rc9_audit/rc9_audit_short_part7_schedule.csv"
+part_of = "rc9_audit_short"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "A0_AUDIT_short"
+alns_branch = 0
+policy = 0
+audit = 1
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[instances]]
+path = "dataset/solomon_v3/calibration/R202_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "eb6dfa37c72962ab4b3f6e303c214fdeb4f396094914ba59454c108c609a05f3"

@@ -86,6 +86,24 @@ def main(scenario, out_dir):
         std = stage5.canonical(sc["stage5_mode"]).get(f"{sc['name']}.toml")
         if not os.path.exists(kept) or open(kept, "rb").read() != std:
             errors.append("scenario.toml lưu cùng kết quả không trùng kịch bản chuẩn")
+    if sc.get("rc9_audit"):
+        import rc9_audit  # noqa: E402  (RC9.0: kịch bản trùng bản chuẩn; mọi lời giải giả định hợp lệ)
+        errors += rc9_audit.scenario_errors(sc)
+        kept = os.path.join(out_dir, "scenario.toml")
+        if not os.path.exists(kept) or open(kept, "rb").read() != rc9_audit.canonical().get(f"{sc['name']}.toml"):
+            errors.append("scenario.toml lưu cùng kết quả không trùng kịch bản chuẩn")
+        for jid, r in zip(ids, rows):
+            if r.get("status") != "ok":
+                continue
+            for k in ("audit_snapshots", "audit_invalid", "audit_pred_mismatch", "audit_g_cra", "audit_seconds"):
+                try:
+                    float(r.get(k, ""))
+                except (TypeError, ValueError):
+                    errors.append(f"{jid}: {k} = {r.get(k)!r} thiếu hoặc sai định dạng")
+            if r.get("audit_invalid") not in ("0", 0) or r.get("audit_pred_mismatch") not in ("0", 0):
+                errors.append(f"{jid}: khảo sát có lời giải giả định không hợp lệ ({r.get('audit_invalid')}) hoặc lệch dự đoán ({r.get('audit_pred_mismatch')})")
+            if str(r.get("audit_snapshots")) != str(r.get("epochs")):
+                errors.append(f"{jid}: số trạng thái chụp {r.get('audit_snapshots')} khác số lần họp {r.get('epochs')}")
     if sc.get("stage6_mode"):
         import stage6  # noqa: E402  (Stage 6 v1.0: kịch bản trùng bản chuẩn, đã ghim bản dịch; đủ bộ đếm cơ chế ở mọi dòng)
         errors += stage6.scenario_errors(sc)
@@ -115,7 +133,7 @@ REQUIRED = ["profit", "value", "cost", "accepted", "rejected", "iterations", "se
 ECHO = {"gamma": "gamma", "n_jcar": "n_jcar", "n_anc": "n_anc", "max_iterations": "max_iterations", "time_limit": "time_limit",
         "jcar_mode": "jcar_mode", "par_exp": "par_exp", "alns_rho": "alns_rho", "alns_segment": "alns_segment", "alns_eta": "alns_eta",
         "alns_delta": "alns_delta", "alns_meta": "alns_meta", "alns_branch": "alns_branch", "alns_h": "alns_h", "sa": "sa",
-        "alns_repair": "alns_repair"}
+        "alns_repair": "alns_repair", "audit": "audit"}
 SUMMARY_SKIP = {"instance", "seed", "method", "status"}
 
 

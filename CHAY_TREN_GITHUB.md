@@ -83,3 +83,14 @@ Actions → **stage6** → Run workflow. Ba thí nghiệm, chạy đúng thứ t
 Bước `check` dừng nếu bản Stage 5 dịch lại từ `frozen_rev` không ra đúng SHA-256 đóng băng, nếu một kiểm thử hỏng, nếu hồi quy
 V0/V5 không trùng từng bit, hoặc overhead vượt 2 %: gửi nguyên log, không sửa gì. Chưa làm bước 2 thì `run` dừng ở preflight
 ("chưa ghim"). Chạy lại khối và xử lý gián đoạn: như Stage 5.
+
+## RC9.0: workflow `rc9_audit` (khảo sát cơ hội tái phân công)
+
+Actions → **rc9_audit** → Run workflow.
+
+| Bước | Thí nghiệm | Ô khác | Kết quả cần gửi Claude |
+|---|---|---|---|
+| 1 | `check` | `frozen_rev` = `8c5cbde` | artifact `rc9-check-…` |
+| 2 | `run` | — | artifact `rc9-audit-final-…` (có `bang_rc9_audit.md` và quyết định) |
+
+Bước `run` chỉ dùng 12 instance calibration (72 lần chạy, khoảng 40–50 phút máy). Không chạm tập benchmark.

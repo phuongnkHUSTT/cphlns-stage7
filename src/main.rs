@@ -18,6 +18,7 @@ mod epoch;
 mod insertion;
 mod instancegen;
 mod simulator;
+mod audit;
 
 use common::RawInput;
 use cphlns::Method;
@@ -59,6 +60,7 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
         rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta= ameta=0|1.
         rc8: method=alns alns_branch=0|5|2|4 (Off | ALNS-M5 | ALNS-M2 | ALNS-JCAR) alns_h=H (mặc định 27).
+        RC9.0: audit=1 khảo sát cơ hội tái phân công trên bản sao của BEST mỗi lần họp (không đổi quỹ đạo; khoá audit_* trong summary).
         Stage 6: method=alns alns_repair=0|1|2|3|4 (V0 DAOB | V1 tích hợp | V2 cam kết trước | V3 Greedy/Regret+PAR | V4 R1/R2/R3+PAR).
 
   --convert <tệp.json> [out=tệp_ra.json]
@@ -257,6 +259,12 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
     if out.is_some() {
         sim.plan_log = Some(Vec::new());
     }
+    // RC9.0: `audit=1` bật khảo sát cơ hội tái phân công (chỉ đọc bản sao của BEST; quỹ đạo không đổi). Mặc định 0.
+    match args.usize("audit", 0) {
+        0 => {}
+        1 => sim.audit = Some(audit::Auditor::default()),
+        _ => return Err("audit phải là 0 hoặc 1".into()),
+    }
     sim.run();
     let wall = started.elapsed().as_secs_f64();
     let st = &sim.state;
@@ -394,8 +402,15 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
             }
         }
     }
+    // RC9.0: khoá `audit_*` chỉ xuất hiện khi `audit=1` (đường `audit=0` giữ nguyên summary).
+    let mut summary = summary;
+    if let (Some(a), Some(obj)) = (sim.audit.as_ref(), summary.as_object_mut()) {
+        for (k, v) in a.summary_fields() {
+            obj.insert(k, v);
+        }
+    }
     if let Some(out) = out {
-        let solution = serde_json::json!({
+        let mut solution = serde_json::json!({
             "format": "cphlns-solution-2",
             "summary": summary,
             "source_ids": loaded.source_ids,
@@ -404,6 +419,9 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
             "plans": sim.plan_log,
             "final": {"classes": classes, "lanes": simulator::lanes_json(st)},
         });
+        if let (Some(a), Some(obj)) = (sim.audit.as_ref(), solution.as_object_mut()) {
+            obj.insert("audit".into(), a.detail_json());
+        }
         std::fs::write(out, serde_json::to_string(&solution).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {}", out, e))?;
     }
     println!("{}", summary);
