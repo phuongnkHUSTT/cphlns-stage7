@@ -1,0 +1,87 @@
+# Stage 5 v1.1.2 (production) — sinh bởi scripts/stage5.py; KHÔNG sửa tay
+name = "stage5_short_part22"
+description = "Stage 5 production, short (tau = 0.2 s), seeds 1-10"
+stage5_mode = "production"
+budget_mode = "fixed_time"
+time_limit = 0.2
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+methods = ["alns"]
+keep_solutions = true
+jobs = 1
+output_dir = "results/stage5_short_part22"
+expect_vrp_sha256 = "6fdfa2ffa8ca91a12ea7fe245aed271f29dfd6c6f705cd617f5b7d333d192b41"
+expect_checker_sha256 = "b332aca659645313b10d19d9d5b183272e800e9edac6145fd59cee2604612d7c"
+schedule = "scenarios/stage5/stage5_short_part22_schedule.csv"
+part_of = "stage5_short"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "FULL_short"
+methods = ["full"]
+policy = 0
+
+[[configs]]
+label = "DAOB_FF_short"
+alns_branch = 0
+policy = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "DAOB_MF_short"
+alns_branch = 0
+policy = 1
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "DAOB_VF_short"
+alns_branch = 0
+policy = 2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "M5_H100_short"
+alns_branch = 5
+alns_h = 100
+policy = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "M4_H100_short"
+alns_branch = 4
+alns_h = 100
+policy = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[instances]]
+path = "dataset/solomon_v3/benchmark/RC104_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "c2c26c1e768bd8a9065c703db7727cf53e893dd0ccce6dc47f1ff4839dbc63b9"
