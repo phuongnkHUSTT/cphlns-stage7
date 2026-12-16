@@ -176,6 +176,19 @@ pub struct EpochStats {
     pub jcar_destroyed: usize,
     /// rc8: thống kê nhánh bổ sung của ALNS (chỉ có nghĩa khi `alns_branch ≠ Off`).
     pub branch: BranchStats,
+    // Stage 6 (đặc tả Stage 6 v1.0, Mục 6): bộ đếm cơ chế tái thiết, chỉ ở vòng phá huỷ–sửa chữa thường (không tính JCAR, nhánh rc8,
+    // tìm kiếm cục bộ chọn lọc). Chỉ đọc: không rút số ngẫu nhiên, không đổi thứ tự duyệt ứng viên.
+    /// Số lần tái thiết thành công (mọi cam kết bị gỡ đã được khôi phục; ở V3, V4 và CP-HLNS tính cả bước PAR).
+    pub s6_reconstructions: usize,
+    /// Tổng số đơn mới được xếp thêm trong các lần tái thiết thành công: số đơn mới đang được xếp ngay sau tái thiết (trước
+    /// `local_improve`) trừ số đó ngay sau phá huỷ.
+    pub s6_new_admitted: usize,
+    /// Số lần sửa chữa chèn một đơn mới khi vẫn còn cam kết chưa được khôi phục (chỉ có thể khác 0 khi RIPP-1).
+    pub s6_new_before_com: usize,
+    /// Thời gian thực trong tái thiết (sửa chữa, cộng PAR ở V3, V4 và CP-HLNS), mọi lần gọi kể cả thất bại; giây.
+    pub s6_reconstruct_seconds: f64,
+    /// V4: số lần gọi R1, R2, R3.
+    pub s6_rule_calls: [usize; 3],
 }
 
 /// rc8: thống kê kinh tế của một nhóm ứng viên nhánh (so với lời giải hiện tại ngay trước vòng đó). Doanh thu = tổng `v_i` đơn mới
@@ -348,6 +361,11 @@ impl JcarMech {
 }
 
 /// rc7.1: các yêu cầu bị gỡ khi đi từ `before` tới lời giải dở dang `after`: `(tổng, cam kết, đơn mới)`.
+/// Stage 6: số đơn mới chưa được xếp (`|U^new(S)|`), đếm trực tiếp trên `unserved`; chỉ đọc.
+pub(crate) fn unserved_new_count(state: &VRPState) -> usize {
+    state.unserved.iter().filter(|&&i| state.class[i] == crate::epoch::RequestClass::New).count()
+}
+
 pub fn removed_counts(before: &VRPState, after: &VRPState) -> (usize, usize, usize) {
     let (mut c, mut n) = (0, 0);
     for &r in after.unserved.iter().filter(|r| !before.unserved.contains(r)) {
@@ -448,6 +466,13 @@ impl EpochStats {
             self.alns_code1[k] += o.alns_code1[k];
         }
         self.alns_rrp_fallback += o.alns_rrp_fallback;
+        self.s6_reconstructions += o.s6_reconstructions;
+        self.s6_new_admitted += o.s6_new_admitted;
+        self.s6_new_before_com += o.s6_new_before_com;
+        self.s6_reconstruct_seconds += o.s6_reconstruct_seconds;
+        for k in 0..3 {
+            self.s6_rule_calls[k] += o.s6_rule_calls[k];
+        }
         self.search_iterations += o.search_iterations;
         self.destroy_attempts += o.destroy_attempts;
         self.destroy_failures += o.destroy_failures;
@@ -617,6 +642,8 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
         // JCAR tự kết thúc bằng PAR; PAR luỹ đẳng nên khối chung bỏ qua bước PAR cho ứng viên của JCAR.
         let mut needs_par = true;
         let mut jcar_target: Option<usize> = None;
+        // Stage 6: thời điểm bắt đầu sửa chữa và `|U^new|` ngay sau phá huỷ (chỉ ở nhánh phá huỷ–sửa chữa thường).
+        let mut rec: Option<(Instant, usize)> = None;
         let has_candidate = if jcar_ready {
             // Dòng 5–10: nhánh JCAR. Thành công hay không, con trỏ và `n_stall` đều được đặt lại.
             stats.jcar_invocations += 1;
@@ -680,6 +707,8 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
                 stats.nb_removed_new += n;
                 let rule = [RepairRule::Cheapest, RepairRule::Regret2, RepairRule::MinAlternative][r - 1];
                 stats.repair_attempts += 1;
+                // Stage 6: bộ đếm tái thiết (chỉ đọc); tái thiết của CP-HLNS = sửa chữa R_r rồi PAR ở khối chung.
+                rec = Some((Instant::now(), unserved_new_count(&work)));
                 match repair::repair(&mut work, &mut rng, rule) {
                     RepairOutcome::Complete => true,
                     RepairOutcome::Failed => {
@@ -705,9 +734,20 @@ pub fn solve_epoch(state: &VRPState, params: &AlgoParams, method: Method, seed: 
             stats.candidate_timeout += 1;
             has_candidate = false;
         }
+        // Stage 6: sửa chữa thất bại, hết giờ, hoặc ứng viên bị bỏ trước PAR: chỉ cộng thời gian tái thiết.
+        if !has_candidate {
+            if let Some((t_rec, _)) = rec.take() {
+                stats.s6_reconstruct_seconds += t_rec.elapsed().as_secs_f64();
+            }
+        }
         if has_candidate {
             if needs_par {
                 par::par(&mut work, &rel, params);
+            }
+            if let Some((t_rec, new_open)) = rec.take() {
+                stats.s6_reconstructions += 1;
+                stats.s6_new_admitted += new_open.saturating_sub(unserved_new_count(&work));
+                stats.s6_reconstruct_seconds += t_rec.elapsed().as_secs_f64();
             }
             localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
             // rc7: lưới an toàn cho chính sách cam kết; ứng viên vi phạm bị loại (bộ đếm phải bằng 0).
@@ -952,5 +992,18 @@ mod tests {
         assert!(!committed.is_empty());
         let (best, _) = solve_epoch(&st, &quick_params(), Method::Full, 11);
         assert!(committed.iter().all(|&id| best.is_served(id)), "cam kết bị bỏ rơi");
+    }
+
+    /// Stage 6: bộ đếm tái thiết của CP-HLNS chỉ đọc và nhất quán: một lần tái thiết thành công cho mỗi sửa chữa R_r thành công (ở
+    /// fixed-iteration), không bao giờ chèn đơn mới trước khi đủ cam kết, thời gian không âm; không đổi lời giải.
+    #[test]
+    fn stage6_counters_are_consistent() {
+        for method in [Method::Standard, Method::Full] {
+            let (_, s) = solve_epoch(&instance(10, 2), &quick_params(), method, 3);
+            assert_eq!(s.s6_reconstructions, s.repair_attempts - s.repair_infeasible - s.repair_timeout - s.candidate_timeout);
+            assert_eq!(s.s6_new_before_com, 0);
+            assert_eq!(s.s6_rule_calls, [0, 0, 0]);
+            assert!(s.s6_reconstruct_seconds >= 0.0);
+        }
     }
 }

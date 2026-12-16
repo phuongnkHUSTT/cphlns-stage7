@@ -132,11 +132,76 @@ pub struct AlnsParams {
     pub branch: AlnsBranchMode,
     /// rc8: ngưỡng `H` của bộ đếm bế tắc `b` để kích hoạt nhánh (chỉ dùng khi `branch != Off`).
     pub h: usize,
+    /// Stage 6: cách tái thiết V0…V4 (mặc định `Daob` = ALNS-DAOB đóng băng).
+    pub repair_mode: AlnsRepairMode,
 }
 
 impl Default for AlnsParams {
     fn default() -> Self {
-        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true, branch: AlnsBranchMode::Off, h: 27 }
+        Self { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true, branch: AlnsBranchMode::Off, h: 27, repair_mode: AlnsRepairMode::Daob }
+    }
+}
+
+/// Stage 6 (đặc tả Stage 6 v1.0, Mục 3): cách tái thiết sau phá huỷ trong khung ALNS (cùng sáu toán tử phá huỷ, cùng chọn toán tử
+/// thích nghi, cùng SA, meta-destroy, tìm kiếm cục bộ chọn lọc và `local_improve`). Mã CLI `alns_repair`: `0`…`4` ứng với V0…V4.
+/// V1–V4 cố định RRP-1 (gỡ cả cam kết) và ITSR-2 (đơn mới chỉ khi có lãi); ba lượt rút ngẫu nhiên chính sách DAOB vẫn được thực hiện
+/// rồi ghi đè, nên luồng số ngẫu nhiên của V0 không đổi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlnsRepairMode {
+    /// V0: DAOB gốc (RRP, RIPP, ITSR rút ngẫu nhiên theo `P2`); sửa chữa tham lam / regret-2. Đúng ALNS-DAOB đóng băng ở Stage 5.
+    #[default]
+    Daob,
+    /// V1: chèn tích hợp. Tham lam / regret-2 với RRP-1, RIPP-1, ITSR-2: cam kết và đơn mới có lãi chung một tập ứng viên.
+    Integrated,
+    /// V2: chèn cam kết trước. Tham lam / regret-2 với RRP-1, RIPP-2, ITSR-2: hết cam kết chưa xếp mới xét đơn mới có lãi.
+    CommitFirst,
+    /// V3: tham lam / regret-2 chỉ khôi phục cam kết, sau đó PAR nhận đơn mới.
+    CommitGreedyPar,
+    /// V4: R1/R2/R3 của CP-HLNS khôi phục cam kết (chọn thích nghi trong ba luật), sau đó PAR nhận đơn mới.
+    CommitRulesPar,
+}
+
+impl AlnsRepairMode {
+    pub fn from_code(code: usize) -> Option<Self> {
+        match code {
+            0 => Some(Self::Daob),
+            1 => Some(Self::Integrated),
+            2 => Some(Self::CommitFirst),
+            3 => Some(Self::CommitGreedyPar),
+            4 => Some(Self::CommitRulesPar),
+            _ => None,
+        }
+    }
+    pub fn code(self) -> usize {
+        match self {
+            Self::Daob => 0,
+            Self::Integrated => 1,
+            Self::CommitFirst => 2,
+            Self::CommitGreedyPar => 3,
+            Self::CommitRulesPar => 4,
+        }
+    }
+    /// Nhãn chuẩn trong báo cáo Stage 6.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Daob => "V0 ALNS-DAOB",
+            Self::Integrated => "V1 Integrated",
+            Self::CommitFirst => "V2 Commitment-first",
+            Self::CommitGreedyPar => "V3 Greedy/Regret+PAR",
+            Self::CommitRulesPar => "V4 R1/R2/R3+PAR",
+        }
+    }
+    /// Số toán tử sửa chữa trong bánh xe roulette: hai (tham lam, regret-2) hoặc ba (R1, R2, R3) ở V4.
+    pub fn repair_ops(self) -> usize {
+        if self == Self::CommitRulesPar {
+            3
+        } else {
+            2
+        }
+    }
+    /// Đơn mới được nhận bởi PAR sau khi khôi phục cam kết (V3, V4), thay vì bởi chính toán tử sửa chữa.
+    pub fn par_admits_new(self) -> bool {
+        matches!(self, Self::CommitGreedyPar | Self::CommitRulesPar)
     }
 }
 
@@ -300,7 +365,7 @@ impl JcarVariant {
 
 impl Default for AlgoParams {
     fn default() -> Self {
-        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true, branch: AlnsBranchMode::Off, h: 27 } }
+        Self { gamma: 0.10, n_jcar: 18, n_anc: 8, k_related: 4, eps_profit: 1e-6, epoch_time_limit: 0.2, epochs: 40, max_iterations: usize::MAX, simulated_annealing: true, delta_override: None, jcar_enabled: true, jcar_variant: JcarVariant::default(), commitment_policy: CommitmentPolicy::Flexible, par_exp_trials: 0, alns: AlnsParams { rho: 0.2, segment: 100, eta: 0.8, meta_delta: 100, meta_enabled: true, branch: AlnsBranchMode::Off, h: 27, repair_mode: AlnsRepairMode::Daob } }
     }
 }
 

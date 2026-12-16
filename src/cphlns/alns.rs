@@ -25,7 +25,7 @@
 use super::{jcar, localsearch, par, BranchStats, EconGroup, EpochStats, StopReason, LOCAL_SEARCH_PASSES};
 use crate::common::dissim::Relatedness;
 use crate::common::{Admission, Rng, VRPState};
-use crate::config::{AlgoParams, AlnsBranchMode};
+use crate::config::{AlgoParams, AlnsBranchMode, AlnsRepairMode};
 use crate::epoch::RequestClass;
 use crate::insertion::{apply, feasible_positions};
 use std::cmp::Ordering;
@@ -38,12 +38,27 @@ const SCORES: [f64; 4] = [10.0, 5.0, 3.0, 1.0];
 const P_RANK: i32 = 3;
 const P_SHAW: i32 = 6;
 
-/// Chính sách DAOB của một vòng: `true` = mã 1 (rộng), `false` = mã 2 (bảo thủ).
+/// Chính sách DAOB của một vòng: `true` = mã 1 (rộng), `false` = mã 2 (bảo thủ). `admit_new = false` (Stage 6, V3) thì sửa chữa chỉ
+/// khôi phục cam kết, không xét đơn mới (PAR nhận đơn mới sau đó); mọi chỗ khác `admit_new = true`.
 #[derive(Debug, Clone, Copy)]
 struct Policies {
     rrp1: bool,
     ripp1: bool,
     itsr1: bool,
+    admit_new: bool,
+}
+
+impl Policies {
+    /// Stage 6: chính sách dùng ở vòng này. V0 dùng đúng chính sách vừa rút; V1–V4 ghi đè bằng RRP-1, ITSR-2 và RIPP cố định
+    /// (V1: RIPP-1; V2: RIPP-2; V3, V4: chỉ cam kết, đơn mới do PAR).
+    fn for_mode(mode: AlnsRepairMode, drawn: Policies) -> Policies {
+        match mode {
+            AlnsRepairMode::Daob => drawn,
+            AlnsRepairMode::Integrated => Policies { rrp1: true, ripp1: true, itsr1: false, admit_new: true },
+            AlnsRepairMode::CommitFirst => Policies { rrp1: true, ripp1: false, itsr1: false, admit_new: true },
+            AlnsRepairMode::CommitGreedyPar | AlnsRepairMode::CommitRulesPar => Policies { rrp1: true, ripp1: false, itsr1: false, admit_new: false },
+        }
+    }
 }
 
 /// Công thức (18) của Li et al. (2016): toán tử có điểm `β > 0` trong phân đoạn thì `ω ← (1 − η)ω + η β/α` (`α` = số lần gọi);
@@ -194,14 +209,15 @@ fn destroy(op: usize, state: &mut VRPState, pool: &[usize], target: usize, rel: 
 /// kết thì đơn mới đủ điều kiện. Đơn mới đủ điều kiện: ITSR1 = có vị trí khả thi; ITSR2 = điểm tốt nhất vượt `ε_P`. Tham lam chọn
 /// điểm cao nhất; regret-2 chọn chênh lệch lớn nhất giữa điểm tốt nhất trên xe tốt nhất và trên xe tốt nhì (chỉ còn một xe: vô cùng,
 /// hoà thì điểm cao hơn). Hoà sau cùng thì mã nhỏ. Trả `false` khi còn cam kết không xếp được (ứng viên không khả thi) hoặc hết giờ.
-fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64) -> Outcome {
+/// Stage 6: `nbc` cộng 1 mỗi lần chèn một đơn mới khi vẫn còn cam kết chưa xếp (chỉ đọc, không đổi lựa chọn).
+fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64, nbc: &mut usize) -> Outcome {
     loop {
         if crate::deadline::expired("alns_repair") {
             return Outcome::TimedOut;
         }
         let com = state.unassigned_committed();
         let new = state.unassigned_new();
-        let use_new = pol.ripp1 || com.is_empty();
+        let use_new = pol.admit_new && (pol.ripp1 || com.is_empty());
         let mut best: Option<(f64, f64, usize, crate::insertion::Position)> = None;
         let candidates = com.iter().map(|&i| (i, true)).chain(new.iter().filter(|_| use_new).map(|&i| (i, false)));
         for (i, is_com) in candidates {
@@ -254,7 +270,32 @@ fn repair(state: &mut VRPState, regret: bool, pol: Policies, eps: f64) -> Outcom
         }
         if state.class[id] == RequestClass::New {
             state.admission[id] = Admission::Single;
+            *nbc += usize::from(!com.is_empty());
         }
+    }
+}
+
+/// Stage 6: bước sửa chữa của vòng phá huỷ–sửa chữa thường theo `mode`, toán tử thứ `r` của bánh xe roulette (V0–V3: `0` tham lam,
+/// `1` regret-2; V4: `0` R1, `1` R2, `2` R3 của CP-HLNS). `Done` = mọi cam kết đã được khôi phục. V3, V4 chưa nhận đơn mới ở bước này:
+/// phía gọi kiểm hạn chót rồi gọi `admit_after_repair` (cùng thứ tự với CP-HLNS: hạn chót → PAR → `local_improve`).
+fn repair_step(state: &mut VRPState, mode: AlnsRepairMode, r: usize, pol: Policies, eps: f64, rng: &mut Rng, nbc: &mut usize) -> Outcome {
+    if mode == AlnsRepairMode::CommitRulesPar {
+        use super::repair::{RepairOutcome, RepairRule};
+        let rule = [RepairRule::Cheapest, RepairRule::Regret2, RepairRule::MinAlternative][r];
+        match super::repair::repair(state, rng, rule) {
+            RepairOutcome::Complete => Outcome::Done,
+            RepairOutcome::Failed => Outcome::Failed,
+            RepairOutcome::TimedOut => Outcome::TimedOut,
+        }
+    } else {
+        repair(state, r == 1, pol, eps, nbc)
+    }
+}
+
+/// Stage 6: V3, V4 gọi PAR (cùng hàm, cùng tham số với CP-HLNS) để nhận đơn mới sau khi đã khôi phục cam kết; V0–V2 không làm gì.
+fn admit_after_repair(state: &mut VRPState, mode: AlnsRepairMode, rel: &Relatedness, params: &AlgoParams) {
+    if mode.par_admits_new() {
+        par::par(state, rel, params);
     }
 }
 
@@ -274,7 +315,7 @@ fn selective_local_search(state: &mut VRPState, eps: f64) {
             break;
         }
     }
-    if repair(state, false, Policies { rrp1: false, ripp1: false, itsr1: false }, eps) == Outcome::TimedOut {
+    if repair(state, false, Policies { rrp1: false, ripp1: false, itsr1: false, admit_new: true }, eps, &mut 0) == Outcome::TimedOut {
         return;
     }
     localsearch::local_improve(state, LOCAL_SEARCH_PASSES);
@@ -300,7 +341,7 @@ fn greedy_completion(work: &mut VRPState, eps: f64) -> Outcome {
             return Outcome::TimedOut;
         }
     }
-    let out = repair(work, false, Policies { rrp1: true, ripp1: false, itsr1: false }, eps);
+    let out = repair(work, false, Policies { rrp1: true, ripp1: false, itsr1: false, admit_new: true }, eps, &mut 0);
     #[cfg(test)]
     {
         if out == Outcome::Done && FORCE_COMPLETION_FAIL.with(|c| c.get()) {
@@ -529,8 +570,21 @@ fn record_branch_candidate(bs: &mut BranchStats, current: &VRPState, cand: &VRPS
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Hook kiểm thử Stage 6: khi bật (`Some`), mỗi lần gọi `solve_epoch_alns` lưu một bản sao trạng thái đầu vào của epoch, để kiểm
+    /// thử suy biến chạy trên trạng thái thật của instance pilot (chỉ có trong bản build test).
+    pub(crate) static CAPTURE_EPOCH_STATES: std::cell::RefCell<Option<Vec<VRPState>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Giải một epoch bằng ALNS-DAOB-inspired từ `S^cont`; cùng giao diện và cùng ngân sách với `solve_epoch`.
 pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VRPState, EpochStats) {
+    #[cfg(test)]
+    CAPTURE_EPOCH_STATES.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(state.clone());
+        }
+    });
     let started = Instant::now();
     let _deadline = crate::deadline::start(started, params.epoch_time_limit);
     let mut rng = Rng::new(seed);
@@ -553,9 +607,12 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
     let mut work = current.clone();
 
     let a = params.alns;
-    let (mut wd, mut wr) = ([1.0f64; 6], [1.0f64; 2]);
-    let (mut sd, mut sr) = ([0.0f64; 6], [0.0f64; 2]);
-    let (mut cd, mut cr) = ([0usize; 6], [0usize; 2]);
+    // Stage 6: bánh xe sửa chữa có `nrep` toán tử (2 ở V0–V3, 3 ở V4); chỉ dùng `nrep` phần tử đầu.
+    let mode = a.repair_mode;
+    let nrep = mode.repair_ops();
+    let (mut wd, mut wr) = ([1.0f64; 6], [1.0f64; 3]);
+    let (mut sd, mut sr) = ([0.0f64; 6], [0.0f64; 3]);
+    let (mut cd, mut cr) = ([0usize; 6], [0usize; 3]);
     let mut visited: HashSet<i64> = HashSet::new();
     let key = |p: f64| (p * 1e3).round() as i64;
     visited.insert(key(current_profit));
@@ -571,8 +628,8 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
         // hiện tại, và tính lại `P2` theo tiến độ ngân sách.
         if stats.iterations > 0 && stats.iterations % seg_len == 0 {
             update_weights(&mut wd, &sd, &cd, a.eta);
-            update_weights(&mut wr, &sr, &cr, a.eta);
-            (sd, sr, cd, cr) = ([0.0; 6], [0.0; 2], [0; 6], [0; 2]);
+            update_weights(&mut wr[..nrep], &sr[..nrep], &cr[..nrep], a.eta);
+            (sd, sr, cd, cr) = ([0.0; 6], [0.0; 3], [0; 6], [0; 3]);
             selective_local_search(&mut current, eps);
             if current.validate_commitment_policy() && current.is_complete() {
                 current_profit = current.incremental_profit(cont_cost);
@@ -615,8 +672,9 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
             has_candidate = r.candidate;
             branch_target = r.target;
         } else {
-        // Chính sách DAOB của vòng này.
-        let pol = Policies { rrp1: rng.uniform() >= p2, ripp1: rng.uniform() >= p2, itsr1: rng.uniform() >= p2 };
+        // Chính sách DAOB của vòng này. Stage 6: luôn rút đủ ba số như V0, rồi V1–V4 ghi đè chính sách.
+        let drawn = Policies { rrp1: rng.uniform() >= p2, ripp1: rng.uniform() >= p2, itsr1: rng.uniform() >= p2, admit_new: true };
+        let pol = Policies::for_mode(mode, drawn);
         stats.alns_code1[0] += usize::from(pol.rrp1);
         stats.alns_code1[1] += usize::from(pol.ripp1);
         stats.alns_code1[2] += usize::from(pol.itsr1);
@@ -668,16 +726,29 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                     stats.nb_removed += all;
                     stats.nb_removed_commit += c;
                     stats.nb_removed_new += n;
-                    let r = roulette(&wr, &mut rng);
+                    let r = roulette(&wr[..nrep], &mut rng);
                     rop = Some(r);
                     cr[r] += 1;
-                    stats.alns_repair_calls[r] += 1;
+                    if mode == AlnsRepairMode::CommitRulesPar {
+                        stats.s6_rule_calls[r] += 1;
+                    } else {
+                        stats.alns_repair_calls[r] += 1;
+                    }
                     stats.repair_attempts += 1;
-                    match repair(&mut work, r == 1, pol, eps) {
+                    // Stage 6: bộ đếm tái thiết (chỉ đọc).
+                    let t_rec = Instant::now();
+                    let new_open = super::unserved_new_count(&work);
+                    let outcome = repair_step(&mut work, mode, r, pol, eps, &mut rng, &mut stats.s6_new_before_com);
+                    match outcome {
                         Outcome::Done => {
                             if crate::deadline::expired("candidate") {
                                 stats.candidate_timeout += 1;
+                                stats.s6_reconstruct_seconds += t_rec.elapsed().as_secs_f64();
                             } else {
+                                admit_after_repair(&mut work, mode, &rel, params);
+                                stats.s6_reconstructions += 1;
+                                stats.s6_new_admitted += new_open.saturating_sub(super::unserved_new_count(&work));
+                                stats.s6_reconstruct_seconds += t_rec.elapsed().as_secs_f64();
                                 localsearch::local_improve(&mut work, LOCAL_SEARCH_PASSES);
                                 if work.validate_commitment_policy() {
                                     has_candidate = true;
@@ -690,8 +761,12 @@ pub fn solve_epoch_alns(state: &VRPState, params: &AlgoParams, seed: u32) -> (VR
                         Outcome::Failed => {
                             stats.repair_infeasible += 1;
                             stats.alns_infeasible += 1;
+                            stats.s6_reconstruct_seconds += t_rec.elapsed().as_secs_f64();
                         }
-                        Outcome::TimedOut => stats.repair_timeout += 1,
+                        Outcome::TimedOut => {
+                            stats.repair_timeout += 1;
+                            stats.s6_reconstruct_seconds += t_rec.elapsed().as_secs_f64();
+                        }
                     }
                 }
             }
@@ -813,7 +888,7 @@ mod tests {
     fn all_policies() -> Vec<Policies> {
         let mut out = Vec::new();
         for m in 0..8 {
-            out.push(Policies { rrp1: m & 1 != 0, ripp1: m & 2 != 0, itsr1: m & 4 != 0 });
+            out.push(Policies { rrp1: m & 1 != 0, ripp1: m & 2 != 0, itsr1: m & 4 != 0, admit_new: true });
         }
         out
     }
@@ -840,7 +915,7 @@ mod tests {
                         if !pol.rrp1 {
                             assert_eq!((0..4).map(|i| st.is_served(i)).collect::<Vec<_>>(), before, "RRP2 gỡ cam kết");
                         }
-                        assert_eq!(repair(&mut st, regret, pol, 1e-9), Outcome::Done, "{:?} op {} regret {}", pol, op, regret);
+                        assert_eq!(repair(&mut st, regret, pol, 1e-9, &mut 0), Outcome::Done, "{:?} op {} regret {}", pol, op, regret);
                         assert!(st.is_complete() && st.has_unique_assignments() && st.validate_global());
                         if !pol.itsr1 {
                             assert!(!st.is_served(6) && !st.is_served(7), "ITSR2 xếp đơn lỗ ({:?})", pol);
@@ -862,7 +937,7 @@ mod tests {
         assert!(st.detach(&HashSet::from([0])));
         for ripp1 in [true, false] {
             let mut s = st.clone();
-            assert_eq!(repair(&mut s, false, Policies { rrp1: true, ripp1, itsr1: false }, 1e-9), Outcome::Failed);
+            assert_eq!(repair(&mut s, false, Policies { rrp1: true, ripp1, itsr1: false, admit_new: true }, 1e-9, &mut 0), Outcome::Failed);
         }
     }
 
@@ -918,7 +993,7 @@ mod tests {
         let mut st = base.clone();
         assert_eq!(destroy(1, &mut st, &pool, 2, &rel, &mut Rng::new(1)), Outcome::TimedOut);
         let mut st = base.clone();
-        assert_eq!(repair(&mut st, false, Policies { rrp1: true, ripp1: true, itsr1: true }, 1e-9), Outcome::TimedOut);
+        assert_eq!(repair(&mut st, false, Policies { rrp1: true, ripp1: true, itsr1: true, admit_new: true }, 1e-9, &mut 0), Outcome::TimedOut);
     }
 
     /// rc7.1 (A3): các bộ đếm khớp nhau: mọi vòng đều được giải thích.
@@ -1259,5 +1334,287 @@ mod tests {
         assert_eq!(out[0].2, out[1].2, "cùng trạng thái RNG");
         assert!(out[1].3.forward_checks > 0 && out[1].3.forward_rejects == 0 && out[1].3.rollbacks == 0);
         assert!(out[0].1.len() < w.unserved.len(), "có chèn đơn mới trong lõi");
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 6 (đặc tả Stage 6 v1.0, Mục 7): chế độ tái thiết V0–V4, kiểm thử suy biến T1 (V1 = V2) và T2 (V2 = V3)
+    // -------------------------------------------------------------------------
+
+    /// Dấu vân tay đầy đủ của một lời giải: điểm dừng và mốc giờ của mọi chuyến trên mọi xe, tập chưa xếp, nhãn nhận, chi phí (bit).
+    fn s6_fingerprint(st: &VRPState) -> String {
+        let mut out = String::new();
+        for (v, k, trips) in st.vehicles() {
+            for t in trips {
+                out += &format!("{:?}{}:{:?}@{:x}/{:x}|", v, k, t.stops, t.start_time.to_bits(), t.return_time.to_bits());
+                for x in &t.service_times {
+                    out += &format!("{:x},", x.to_bits());
+                }
+            }
+        }
+        let mut un: Vec<usize> = st.unserved.iter().copied().collect();
+        un.sort_unstable();
+        out += &format!("#{:?}#{:?}#{:x}", un, st.admission, st.total_cost().to_bits());
+        out
+    }
+
+    /// Năm số tiếp theo của bộ sinh: hai bộ sinh có cùng trạng thái thì cho cùng dãy.
+    fn rng_tail(rng: &mut Rng) -> Vec<u32> {
+        (0..5).map(|_| rng.next_u32()).collect()
+    }
+
+    /// Tái thiết đúng như vòng phá huỷ–sửa chữa thường: `repair_step` rồi (V3, V4) `admit_after_repair`.
+    fn s6_reconstruct(st: &mut VRPState, mode: AlnsRepairMode, r: usize, rel: &Relatedness, params: &AlgoParams, rng: &mut Rng) -> (Outcome, usize) {
+        let drawn = Policies { rrp1: false, ripp1: false, itsr1: true, admit_new: true };
+        let pol = Policies::for_mode(mode, drawn);
+        let mut nbc = 0;
+        let out = repair_step(st, mode, r, pol, params.eps_profit, rng, &mut nbc);
+        if out == Outcome::Done {
+            admit_after_repair(st, mode, rel, params);
+        }
+        (out, nbc)
+    }
+
+    /// Trạng thái đầu vào thật của mọi epoch (sau khi hé lộ đơn) của một instance pilot, lấy qua hook `CAPTURE_EPOCH_STATES`; mỗi
+    /// trạng thái được dựng thành lời giải khởi đầu như `solve_epoch_alns` (`S^cont` rồi PAR).
+    fn pilot_states(path: &str) -> Vec<(VRPState, Relatedness)> {
+        let data = crate::convert::load_input(path).expect("pilot V3");
+        let params = AlgoParams { max_iterations: 3, epoch_time_limit: f64::INFINITY, ..AlgoParams::calibrated() };
+        CAPTURE_EPOCH_STATES.with(|c| *c.borrow_mut() = Some(Vec::new()));
+        let mut sim = crate::simulator::Simulator::new(&data, super::super::Method::AlnsDaob, params, 1);
+        sim.run();
+        let states = CAPTURE_EPOCH_STATES.with(|c| c.borrow_mut().take().unwrap());
+        states
+            .into_iter()
+            .map(|st| {
+                let rel = Relatedness::build(&st);
+                let mut cur = st.clone();
+                par::par(&mut cur, &rel, &params);
+                (cur, rel)
+            })
+            .collect()
+    }
+
+    const S6_PILOTS: [&str; 2] = ["dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json", "dataset/pilot_v3/RC201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"];
+
+    #[test]
+    fn s6_mode_codes_and_default() {
+        assert_eq!(crate::config::AlnsParams::default().repair_mode, AlnsRepairMode::Daob);
+        assert_eq!(AlgoParams::calibrated().alns.repair_mode, AlnsRepairMode::Daob);
+        for c in 0..5 {
+            assert_eq!(AlnsRepairMode::from_code(c).unwrap().code(), c);
+        }
+        assert!(AlnsRepairMode::from_code(5).is_none());
+        assert_eq!(AlnsRepairMode::CommitRulesPar.repair_ops(), 3);
+        assert_eq!(AlnsRepairMode::Daob.repair_ops(), 2);
+    }
+
+    /// V0 dùng nguyên chính sách vừa rút; V1–V4 cố định RRP-1 và ITSR-2, V1 RIPP-1, V2 RIPP-2, V3–V4 không cho sửa chữa nhận đơn mới.
+    #[test]
+    fn s6_policy_override() {
+        for drawn in all_policies() {
+            let d = Policies::for_mode(AlnsRepairMode::Daob, drawn);
+            assert_eq!((d.rrp1, d.ripp1, d.itsr1, d.admit_new), (drawn.rrp1, drawn.ripp1, drawn.itsr1, true));
+            for (mode, ripp1, admit) in [
+                (AlnsRepairMode::Integrated, true, true),
+                (AlnsRepairMode::CommitFirst, false, true),
+                (AlnsRepairMode::CommitGreedyPar, false, false),
+                (AlnsRepairMode::CommitRulesPar, false, false),
+            ] {
+                let p = Policies::for_mode(mode, drawn);
+                assert_eq!((p.rrp1, p.ripp1, p.itsr1, p.admit_new), (true, ripp1, false, admit), "{:?}", mode);
+            }
+        }
+    }
+
+    /// Cả năm chế độ: lời giải hợp lệ, đủ cam kết, tất định; bộ đếm chính sách đúng cấu hình cố định; V2–V4 không bao giờ chèn đơn
+    /// mới khi còn cam kết chưa khôi phục; V4 dùng cả ba luật R1/R2/R3 và không dùng tham lam/regret-2.
+    #[test]
+    fn s6_every_mode_is_valid_deterministic_and_counts_correctly() {
+        let (st, _) = pilot_states(S6_PILOTS[0]).into_iter().filter(|(s, _)| s.removable_requests().len() >= 6).nth(3).expect("epoch đủ lớn");
+        for code in 0..5 {
+            let mode = AlnsRepairMode::from_code(code).unwrap();
+            let p = AlgoParams {
+                max_iterations: 300,
+                epoch_time_limit: f64::INFINITY,
+                alns: crate::config::AlnsParams { rho: 0.3, segment: 100, eta: 0.8, meta_delta: 100, repair_mode: mode, ..Default::default() },
+                ..AlgoParams::calibrated()
+            };
+            let (a, sa) = solve_epoch_alns(&st, &p, 11);
+            let (b, sb) = solve_epoch_alns(&st, &p, 11);
+            assert_eq!(s6_fingerprint(&a), s6_fingerprint(&b), "{:?} không tất định", mode);
+            assert_eq!(sa.iterations, sb.iterations);
+            assert!(a.is_complete() && a.validate_global() && a.validate_commitment_policy(), "{:?}", mode);
+            let it = sa.search_iterations;
+            assert!(it > 0);
+            assert_eq!(sa.s6_reconstructions, sa.repair_attempts - sa.repair_infeasible - sa.repair_timeout - sa.candidate_timeout);
+            assert_eq!(sa.repair_attempts, sa.s6_rule_calls.iter().sum::<usize>() + sa.alns_repair_calls.iter().sum::<usize>());
+            match mode {
+                AlnsRepairMode::Daob => assert!(sa.s6_rule_calls == [0; 3]),
+                _ => {
+                    assert_eq!((sa.alns_code1[0], sa.alns_code1[2]), (it, 0), "{:?}: RRP-1, ITSR-2", mode);
+                    assert_eq!(sa.alns_code1[1], if mode == AlnsRepairMode::Integrated { it } else { 0 }, "{:?}: RIPP", mode);
+                }
+            }
+            if matches!(mode, AlnsRepairMode::CommitFirst | AlnsRepairMode::CommitGreedyPar | AlnsRepairMode::CommitRulesPar) {
+                assert_eq!(sa.s6_new_before_com, 0, "{:?}", mode);
+            }
+            if mode == AlnsRepairMode::CommitRulesPar {
+                assert!(sa.s6_rule_calls.iter().all(|&c| c > 0), "V4 phải gọi cả R1, R2, R3: {:?}", sa.s6_rule_calls);
+                assert_eq!(sa.alns_repair_calls, [0, 0]);
+            } else {
+                assert_eq!(sa.s6_rule_calls, [0, 0, 0]);
+            }
+        }
+    }
+
+    /// T1 (đặc tả Stage 6 v1.0, Mục 7.2): khi tập ứng viên không có cam kết chưa xếp, V1 (RIPP-1) và V2 (RIPP-2) dùng chung hàm sửa
+    /// chữa và phải cho kết quả trùng từng bit: cùng trạng thái sau phá huỷ (phá huỷ chỉ gỡ đơn mới), cùng bộ sinh, cùng toán tử.
+    /// Chạy trên trạng thái thật của hai instance pilot (mọi epoch), sáu toán tử phá huỷ, hai toán tử sửa chữa, ba seed.
+    #[test]
+    fn s6_t1_integrated_equals_commit_first_without_pending_commitments() {
+        let params = AlgoParams::calibrated();
+        let (mut cases, mut admitted) = (0usize, 0usize);
+        for path in S6_PILOTS {
+            for (cur, rel) in pilot_states(path) {
+                let pool = removable_pool(&cur, false);
+                if pool.is_empty() {
+                    continue;
+                }
+                assert!(pool.iter().all(|&i| cur.class[i] == RequestClass::New));
+                for op in 0..6 {
+                    for seed in 0..3u32 {
+                        let mut w = cur.clone();
+                        let mut rng = Rng::new(seed);
+                        let target = ((0.3 * pool.len() as f64).ceil() as usize).max(1);
+                        if destroy(op, &mut w, &pool, target, &rel, &mut rng) != Outcome::Done {
+                            continue;
+                        }
+                        assert!(w.unassigned_committed().is_empty(), "tiền điều kiện T1: không có cam kết chưa xếp");
+                        for r in 0..2 {
+                            let (mut a, mut b) = (w.clone(), w.clone());
+                            let (mut ra, mut rb) = (rng.clone(), rng.clone());
+                            let (oa, na) = s6_reconstruct(&mut a, AlnsRepairMode::Integrated, r, &rel, &params, &mut ra);
+                            let (ob, nb) = s6_reconstruct(&mut b, AlnsRepairMode::CommitFirst, r, &rel, &params, &mut rb);
+                            assert_eq!(oa, ob);
+                            assert_eq!((na, nb), (0, 0));
+                            assert_eq!(s6_fingerprint(&a), s6_fingerprint(&b), "T1 {} op {} seed {} r {}", path, op, seed, r);
+                            assert_eq!(rng_tail(&mut ra), rng_tail(&mut rb));
+                            cases += 1;
+                            admitted += super::super::unserved_new_count(&w) - super::super::unserved_new_count(&a);
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("[T1] {} trường hợp trùng từng bit, {} đơn mới được chèn", cases, admitted);
+        assert!(cases >= 200 && admitted > 0, "T1 không được kiểm đủ: {} trường hợp, {} đơn mới được chèn", cases, admitted);
+    }
+
+    /// Đối chứng của T1: khi còn cam kết chưa xếp, V1 có chèn đơn mới trước cam kết và kết quả khác V2 ở ít nhất một trường hợp
+    /// (bảo đảm T1 không đúng một cách hiển nhiên).
+    #[test]
+    fn s6_t1_contrast_integrated_differs_when_commitments_are_pending() {
+        let params = AlgoParams::calibrated();
+        let (mut differ, mut nbc_total) = (0usize, 0usize);
+        for path in S6_PILOTS {
+            for (cur, rel) in pilot_states(path) {
+                let pool = removable_pool(&cur, true);
+                if !pool.iter().any(|&i| cur.class[i] == RequestClass::Flexible) {
+                    continue;
+                }
+                for seed in 0..3u32 {
+                    let mut w = cur.clone();
+                    let mut rng = Rng::new(seed);
+                    let target = ((0.3 * pool.len() as f64).ceil() as usize).max(1);
+                    if destroy(0, &mut w, &pool, target, &rel, &mut rng) != Outcome::Done || w.unassigned_committed().is_empty() {
+                        continue;
+                    }
+                    let (mut a, mut b) = (w.clone(), w.clone());
+                    let (_, na) = s6_reconstruct(&mut a, AlnsRepairMode::Integrated, 0, &rel, &params, &mut rng.clone());
+                    let (_, nb) = s6_reconstruct(&mut b, AlnsRepairMode::CommitFirst, 0, &rel, &params, &mut rng.clone());
+                    assert_eq!(nb, 0);
+                    nbc_total += na;
+                    differ += usize::from(s6_fingerprint(&a) != s6_fingerprint(&b));
+                }
+            }
+        }
+        eprintln!("[T1 đối chứng] {} trường hợp V1 ≠ V2, {} lần V1 chèn đơn mới trước cam kết", differ, nbc_total);
+        assert!(differ > 0 && nbc_total > 0, "V1 phải khác V2 khi còn cam kết chưa xếp ({} khác, {} lần chèn trước)", differ, nbc_total);
+    }
+
+    /// T2 (đặc tả Stage 6 v1.0, Mục 7.2): khi tập ứng viên không có yêu cầu tuỳ chọn nào (kể cả đơn mới đang nhận tạm vừa bị gỡ), V2
+    /// (tham lam/regret-2, RIPP-2, ITSR-2) và V3 (tham lam/regret-2 chỉ cam kết, rồi PAR) phải trùng từng bit: cùng trạng thái sau phá
+    /// huỷ, cùng bộ sinh. Trạng thái thật của hai pilot; mọi đơn mới chưa xếp được đánh dấu bị từ chối trước khi phá huỷ, và phá huỷ chỉ
+    /// gỡ cam kết, nên `U^new` rỗng sau phá huỷ (khẳng định).
+    #[test]
+    fn s6_t2_commit_first_equals_greedy_then_par_without_optional_requests() {
+        let params = AlgoParams::calibrated();
+        let (mut cases, mut restored) = (0usize, 0usize);
+        for path in S6_PILOTS {
+            for (mut cur, rel) in pilot_states(path) {
+                for i in cur.unassigned_new() {
+                    cur.class[i] = RequestClass::Rejected;
+                }
+                let pool: Vec<usize> = removable_pool(&cur, true).into_iter().filter(|&i| cur.class[i] == RequestClass::Flexible).collect();
+                if pool.is_empty() {
+                    continue;
+                }
+                for op in 0..6 {
+                    for seed in 0..3u32 {
+                        let mut w = cur.clone();
+                        let mut rng = Rng::new(seed);
+                        let target = ((0.3 * pool.len() as f64).ceil() as usize).max(1);
+                        if destroy(op, &mut w, &pool, target, &rel, &mut rng) != Outcome::Done {
+                            continue;
+                        }
+                        assert!(w.unassigned_new().is_empty(), "tiền điều kiện T2: không có yêu cầu tuỳ chọn trong tập ứng viên");
+                        assert!(!w.unassigned_committed().is_empty());
+                        for r in 0..2 {
+                            let (mut a, mut b) = (w.clone(), w.clone());
+                            let (mut ra, mut rb) = (rng.clone(), rng.clone());
+                            let (oa, _) = s6_reconstruct(&mut a, AlnsRepairMode::CommitFirst, r, &rel, &params, &mut ra);
+                            let (ob, _) = s6_reconstruct(&mut b, AlnsRepairMode::CommitGreedyPar, r, &rel, &params, &mut rb);
+                            assert_eq!(oa, ob);
+                            assert_eq!(s6_fingerprint(&a), s6_fingerprint(&b), "T2 {} op {} seed {} r {}", path, op, seed, r);
+                            assert_eq!(rng_tail(&mut ra), rng_tail(&mut rb));
+                            cases += 1;
+                            restored += usize::from(oa == Outcome::Done);
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("[T2] {} trường hợp trùng từng bit, {} lần khôi phục thành công", cases, restored);
+        assert!(cases >= 200 && restored > 0, "T2 không được kiểm đủ: {} trường hợp, {} lần khôi phục thành công", cases, restored);
+    }
+
+    /// Đối chứng của T2: khi có đơn mới vừa bị gỡ trong tập ứng viên, V2 và V3 có thể khác nhau; kiểm rằng V3 vẫn khôi phục đủ cam kết
+    /// và chỉ nhận đơn mới qua PAR (sửa chữa không chèn đơn mới nào).
+    #[test]
+    fn s6_t2_contrast_v3_repair_admits_no_new_request_before_par() {
+        let params = AlgoParams::calibrated();
+        let mut checked = 0;
+        for (cur, rel) in pilot_states(S6_PILOTS[0]) {
+            let pool = removable_pool(&cur, true);
+            if pool.is_empty() {
+                continue;
+            }
+            let mut w = cur.clone();
+            let mut rng = Rng::new(5);
+            let target = ((0.3 * pool.len() as f64).ceil() as usize).max(1);
+            if destroy(0, &mut w, &pool, target, &rel, &mut rng) != Outcome::Done {
+                continue;
+            }
+            let open_new = super::super::unserved_new_count(&w);
+            let pol = Policies::for_mode(AlnsRepairMode::CommitGreedyPar, Policies { rrp1: false, ripp1: true, itsr1: true, admit_new: true });
+            let mut a = w.clone();
+            let out = repair_step(&mut a, AlnsRepairMode::CommitGreedyPar, 0, pol, params.eps_profit, &mut rng.clone(), &mut 0);
+            if out == Outcome::Done {
+                assert!(a.unassigned_committed().is_empty());
+                assert_eq!(super::super::unserved_new_count(&a), open_new, "V3: sửa chữa không được nhận đơn mới");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 }

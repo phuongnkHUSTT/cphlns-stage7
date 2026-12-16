@@ -86,6 +86,14 @@ def main(scenario, out_dir):
         std = stage5.canonical(sc["stage5_mode"]).get(f"{sc['name']}.toml")
         if not os.path.exists(kept) or open(kept, "rb").read() != std:
             errors.append("scenario.toml lưu cùng kết quả không trùng kịch bản chuẩn")
+    if sc.get("stage6_mode"):
+        import stage6  # noqa: E402  (Stage 6 v1.0: kịch bản trùng bản chuẩn, đã ghim bản dịch; đủ bộ đếm cơ chế ở mọi dòng)
+        errors += stage6.scenario_errors(sc)
+        kept = os.path.join(out_dir, "scenario.toml")
+        std = stage6.canonical(sc["stage6_mode"]).get(f"{sc['name']}.toml")
+        if not os.path.exists(kept) or open(kept, "rb").read() != std:
+            errors.append("scenario.toml lưu cùng kết quả không trùng kịch bản chuẩn")
+        errors += stage6.row_errors(sc, rows, ids)
     errors += rerun_log_checks(out_dir)
     if errors:
         for e in errors[:100]:
@@ -106,7 +114,8 @@ REQUIRED = ["profit", "value", "cost", "accepted", "rejected", "iterations", "se
 # Tham số kịch bản → khoá in lại trong `summary` của bản dịch (để đối chiếu với lời giải đã khoá SHA-256).
 ECHO = {"gamma": "gamma", "n_jcar": "n_jcar", "n_anc": "n_anc", "max_iterations": "max_iterations", "time_limit": "time_limit",
         "jcar_mode": "jcar_mode", "par_exp": "par_exp", "alns_rho": "alns_rho", "alns_segment": "alns_segment", "alns_eta": "alns_eta",
-        "alns_delta": "alns_delta", "alns_meta": "alns_meta", "alns_branch": "alns_branch", "alns_h": "alns_h", "sa": "sa"}
+        "alns_delta": "alns_delta", "alns_meta": "alns_meta", "alns_branch": "alns_branch", "alns_h": "alns_h", "sa": "sa",
+        "alns_repair": "alns_repair"}
 SUMMARY_SKIP = {"instance", "seed", "method", "status"}
 
 

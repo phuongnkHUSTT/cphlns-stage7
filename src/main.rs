@@ -59,6 +59,7 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
         rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta= ameta=0|1.
         rc8: method=alns alns_branch=0|5|2|4 (Off | ALNS-M5 | ALNS-M2 | ALNS-JCAR) alns_h=H (mặc định 27).
+        Stage 6: method=alns alns_repair=0|1|2|3|4 (V0 DAOB | V1 tích hợp | V2 cam kết trước | V3 Greedy/Regret+PAR | V4 R1/R2/R3+PAR).
 
   --convert <tệp.json> [out=tệp_ra.json]
         In RawInput sau khi đọc và kiểm tra (JSON bộ sinh hoặc RawInput cũ), để đối chiếu bộ chuyển đổi.
@@ -237,9 +238,14 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
                 }
                 h
             },
+            repair_mode: config::AlnsRepairMode::from_code(args.usize("alns_repair", 0)).ok_or("alns_repair phải là 0…4 (V0…V4 của Stage 6)")?,
         },
         ..base
     };
+    // Stage 6: V1–V4 chỉ có nghĩa với `method=alns` và không kết hợp với nhánh bổ sung rc8.
+    if params.alns.repair_mode != config::AlnsRepairMode::Daob && (method != cphlns::Method::AlnsDaob || params.alns.branch != config::AlnsBranchMode::Off) {
+        return Err("alns_repair ≠ 0 chỉ dùng với method=alns và alns_branch=0".into());
+    }
     // rc8: nhánh bổ sung chỉ có nghĩa với `method=alns`; không lặng lẽ bỏ qua cấu hình sai.
     if params.alns.branch != config::AlnsBranchMode::Off && method != cphlns::Method::AlnsDaob {
         return Err("alns_branch ≠ 0 chỉ dùng với method=alns".into());
@@ -294,6 +300,10 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
         "alns_destroy_calls": stats.search.alns_destroy_calls, "alns_repair_calls": stats.search.alns_repair_calls,
         "alns_meta": params.alns.meta_enabled,
         "alns_branch": params.alns.branch.code(), "alns_branch_label": params.alns.branch.label(), "alns_h": params.alns.h,
+        "alns_repair": params.alns.repair_mode.code(), "alns_repair_label": params.alns.repair_mode.label(),
+        "s6_reconstructions": stats.search.s6_reconstructions, "s6_new_admitted": stats.search.s6_new_admitted,
+        "s6_new_before_com": stats.search.s6_new_before_com, "s6_reconstruct_seconds": stats.search.s6_reconstruct_seconds,
+        "s6_rule_calls": stats.search.s6_rule_calls,
         "jcar_pool": stats.search.jcar_pool, "jcar_destroyed": stats.search.jcar_destroyed, "jcar_removed": stats.search.jcar_removed,
         "jcar_removed_commit": stats.search.jcar_removed_commit, "jcar_removed_new": stats.search.jcar_removed_new,
         "search_iterations": stats.search.search_iterations, "destroy_attempts": stats.search.destroy_attempts,

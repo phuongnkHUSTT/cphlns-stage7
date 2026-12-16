@@ -65,3 +65,21 @@ gửi nguyên log, không sửa gì.
 - Không có artifact nào của phần đó (runner mất hẳn): chạy riêng phần đó bằng `parts = <phần>` ở một lần bấm mới, rồi ghép với
   `merge_runs` = run ID gốc (không ghi run có artifact dở dang).
 
+
+## Stage 6 (v1.0): workflow `stage6`
+
+Actions → **stage6** → Run workflow. Ba thí nghiệm, chạy đúng thứ tự:
+
+| Bước | Thí nghiệm | Chế độ | Ô khác | Kết quả cần gửi Claude |
+|---|---|---|---|---|
+| 1 | `check` | (bỏ qua) | `frozen_rev` = `8c5cbde` (commit Stage 5 đóng băng) | artifact `stage6-check-…` và `stage6-ghim-…` |
+| 2 | — | — | chép nội dung `stage6-ghim-…` vào repo (đè `scripts/stage6.py`, `scenarios/stage6/`, `scenarios/stage6_pilot/`), commit `[skip ci]`, đẩy lên | mã commit |
+| 3 | `run` | `pilot` | `parts` = `all` | artifact `stage6_pilot-final-…` |
+| 4 | `report` | `pilot` | `merge_runs` = run ID bước 3 | artifact `stage6_pilot-report-…` |
+| 5 | — | — | ký biên bản đóng băng Stage 6 trên commit bước 2; **từ đây không commit thêm gì** | — |
+| 6 | `run` | `production` | `parts` = `1-15`, rồi lần bấm thứ hai `16-30` với `merge_runs` = run ID lần đầu | artifact `stage6-final-…` |
+| 7 | `report` | `production` | `merge_runs` = run ID của lần có artifact final | artifact `stage6-report-…` |
+
+Bước `check` dừng nếu bản Stage 5 dịch lại từ `frozen_rev` không ra đúng SHA-256 đóng băng, nếu một kiểm thử hỏng, nếu hồi quy
+V0/V5 không trùng từng bit, hoặc overhead vượt 2 %: gửi nguyên log, không sửa gì. Chưa làm bước 2 thì `run` dừng ở preflight
+("chưa ghim"). Chạy lại khối và xử lý gián đoạn: như Stage 5.

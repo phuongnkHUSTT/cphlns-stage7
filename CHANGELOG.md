@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1-stage6.0 — 16/12/2026
+
+Stage 6 (đặc tả Stage 6 v1.0): phân tích cơ chế tái thiết sau Stage 5. Sáu cấu hình V0–V5 từ ALNS-DAOB gốc tới CP-HLNS gốc;
+không thêm toán tử hay heuristic, không đổi tham số, không đổi kết quả hay kết luận Stage 5.
+
+- `alns_repair=0…4` (V0 DAOB gốc, V1 chèn tích hợp RRP-1/RIPP-1/ITSR-2, V2 chèn cam kết trước RRP-1/RIPP-2/ITSR-2, V3 Greedy/Regret
+  khôi phục cam kết rồi PAR, V4 R1/R2/R3 rồi PAR). Mặc định `0` = ALNS-DAOB đóng băng; V1–V4 vẫn rút đủ ba số chính sách rồi ghi đè.
+- Bộ đếm cơ chế chỉ đọc `s6_reconstructions`, `s6_new_admitted`, `s6_new_before_com`, `s6_reconstruct_seconds`, `s6_rule_calls`
+  (ALNS và CP-HLNS).
+- Hồi quy fixed-iteration: V0 và V5 trùng từng bit với bản Stage 5 đóng băng (36/36 trên máy Claude; chính thức trên GitHub ở
+  workflow `stage6 / check`). Kiểm thử suy biến T1 (V1 = V2) và T2 (V2 = V3) trên trạng thái thật của pilot.
+- `scripts/stage6.py`, `stage6_regress.py`, `stage6_overhead.py`, `stage6_report.py`, `test_stage6.py`; workflow `stage6`
+  (check / run / report); kịch bản `scenarios/stage6/` (1.800 lần) và `scenarios/stage6_pilot/` (72 lần), chưa ghim SHA bản dịch.
+
 ## v1.1 (nhóm A) — 08/12/2026
 
 Thực hiện đặc tả "CP-HLNS: đặc tả sửa mã nhóm A (bản thống nhất)". Không thay đổi quy tắc chọn cặp của PAR-SP-R hay

@@ -1,0 +1,278 @@
+# dang ky workflow stage6
+# Stage 6 v1.0: phân tích cơ chế tái thiết (V0–V5), đặc tả Stage 6 v1.0. Ba thí nghiệm:
+#   check  — nghiệm thu kỹ thuật TRƯỚC biên bản đóng băng, trên MỘT runner: biên dịch bản Stage 6 và bản Stage 5 đóng băng (commit
+#            `frozen_rev`, phải ra đúng SHA-256 đóng băng 6fdfa2…), chạy toàn bộ kiểm thử, hồi quy fixed-iteration V0/V5 (trùng từng
+#            bit), đo overhead (xen kẽ ABBA, ngưỡng 2 %), in SHA-256 bản dịch Stage 6 và tạo artifact `stage6-ghim` (scripts/stage6.py
+#            đã ghim + hai bộ kịch bản sinh lại) để commit.
+#   run    — chạy kịch bản (mode = pilot: 6 pilot × 2 seed, chỉ kiểm tra kỹ thuật; production: 30 benchmark × 10 seed, CHỈ sau khi ký
+#            biên bản đóng băng Stage 6). Preflight biên dịch một lần, kiểm SHA so với giá trị ghim (sai/chưa ghim → dừng); mỗi phần
+#            (= một instance) một runner, sáu cấu hình của cùng (instance, seed) chạy liền nhau theo lịch khối; ghép và nghiệm thu.
+#            Chạy theo nhóm phần và chạy lại khối: như Stage 5 (parts, merge_runs, rerun, rerun_from, reason).
+#   report — lập bảng từ artifact final (ghi run ID ở merge_runs), scipy 1.14.1.
+name: stage6
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: "Thí nghiệm"
+        required: true
+        type: choice
+        options: [check, run, report]
+      mode:
+        description: "Chế độ (run/report)"
+        required: true
+        type: choice
+        options: [pilot, production]
+      frozen_rev:
+        description: "check: commit của bản Stage 5 đóng băng (repo sinh viên: 8c5cbde)"
+        required: false
+        default: "8c5cbde"
+      parts:
+        description: "run: phần cần chạy: all | a-b | a,b,c"
+        required: false
+        default: "all"
+      merge_runs:
+        description: "run: run ID các lần bấm trước để ghép; report: run ID chứa artifact final"
+        required: false
+        default: ""
+      rerun:
+        description: "run: chạy lại khối <phần>:<khối>[,<khối>…] (để trống nếu không)"
+        required: false
+        default: ""
+      rerun_from:
+        description: "run: run ID chứa kết quả gốc của phần cần chạy lại"
+        required: false
+        default: ""
+      reason:
+        description: "run: lý do chạy lại (bắt đầu bằng overrun: hoặc ha_tang:)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NAME: ${{ inputs.mode == 'production' && 'stage6' || 'stage6_pilot' }}
+  SDIR: ${{ inputs.mode == 'production' && 'scenarios/stage6' || 'scenarios/stage6_pilot' }}
+  GH_TOKEN: ${{ github.token }}
+  MODE: ${{ inputs.mode }}
+  PARTS: ${{ inputs.parts }}
+  MERGE_RUNS: ${{ inputs.merge_runs }}
+  RERUN: ${{ inputs.rerun }}
+  RERUN_FROM: ${{ inputs.rerun_from }}
+  REASON: ${{ inputs.reason }}
+  FROZEN_REV: ${{ inputs.frozen_rev }}
+
+jobs:
+  check:
+    if: inputs.experiment == 'check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ghim trình biên dịch (rustc 1.100.1) và scipy 1.14.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
+          pip install --break-system-packages scipy==1.14.1 || pip install scipy==1.14.1
+      - name: Biên dịch bản Stage 6
+        run: cargo build --release --locked && mkdir -p out && cp target/release/vrp out/vrp_stage6 && sha256sum out/vrp_stage6
+      - name: Biên dịch bản Stage 5 đóng băng (commit frozen_rev) và kiểm SHA-256 đóng băng
+        run: |
+          git worktree add /tmp/frozen "$FROZEN_REV"
+          (cd /tmp/frozen && cargo build --release --locked)
+          cp /tmp/frozen/target/release/vrp out/vrp_stage5
+          got=$(sha256sum out/vrp_stage5 | cut -d' ' -f1)
+          want=$(python3 -c "import sys; sys.path.insert(0,'scripts'); import stage5; print(stage5.FROZEN_VRP)")
+          echo "bản Stage 5 dịch lại: $got"; echo "giá trị đóng băng:    $want"
+          [ "$got" = "$want" ] || { echo "DỪNG: bản dịch từ $FROZEN_REV không phải bản Stage 5 đóng băng"; exit 1; }
+      - name: Kiểm thử đầy đủ (Rust debug + release, script Stage 5, Stage 6, rc3, rc8, checker)
+        run: make test 2>&1 | tee out/log_kiem_thu.txt; exit ${PIPESTATUS[0]}
+      - name: Kiểm thử suy biến T1, T2 (in số trường hợp)
+        run: cargo test --release --locked s6_ -- --nocapture 2>&1 | tee out/log_kiem_thu_stage6_rust.txt; exit ${PIPESTATUS[0]}
+      - name: Hồi quy fixed-iteration V0 (ALNS-DAOB) và V5 (CP-HLNS) so với bản đóng băng (trùng từng bit)
+        run: python3 scripts/stage6_regress.py out/vrp_stage5 out/vrp_stage6 out/hoi_quy 2>&1 | tee out/log_hoi_quy.txt; exit ${PIPESTATUS[0]}
+      - name: Đo overhead (fixed-iteration xen kẽ ABBA, 5 lần lặp; fixed-time báo cáo)
+        run: python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead --reps 5 2>&1 | tee out/log_overhead.txt; exit ${PIPESTATUS[0]}
+      - name: Tạo bản ghim (scripts/stage6.py + kịch bản sinh lại) để commit — chỉ khi mọi bước trên đạt
+        run: |
+          sha=$(sha256sum out/vrp_stage6 | cut -d' ' -f1)
+          python3 scripts/stage6.py pin "$sha"
+          python3 scripts/stage6.py check pilot && python3 scripts/stage6.py check production
+          mkdir -p ghim && cp --parents scripts/stage6.py scenarios/stage6/* scenarios/stage6_pilot/* ghim/
+          git diff --stat > ghim/THAY_DOI.txt; git diff scripts/stage6.py >> ghim/THAY_DOI.txt
+          (echo "vrp Stage 6: $sha"; rustc --version; nproc; grep -m1 "model name" /proc/cpuinfo; git rev-parse HEAD) | tee out/SHA256_stage6.txt ghim/SHA256_stage6.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage6-check-${{ github.run_number }}
+          path: out/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage6-ghim-${{ github.run_number }}
+          path: ghim/
+          retention-days: 90
+
+  preflight:
+    if: inputs.experiment == 'run'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ghim trình biên dịch (rustc 1.100.1)
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1 && rustc --version
+      - name: Bộ nhớ đệm bản dịch
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: stage6-${{ runner.os }}-rustc1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'src/**') }}
+      - name: Biên dịch một lần
+        run: cargo build --release --locked
+      - name: Kiểm SHA-256 bản dịch và checker so với giá trị ghim (sai hoặc chưa ghim → dừng)
+        run: python3 scripts/stage6.py pins target/release/vrp
+      - name: Kiểm dữ liệu và kịch bản
+        run: python3 scripts/stage6.py check "$MODE"
+      - name: Kiểm tham số chạy lại
+        if: inputs.rerun != ''
+        run: |
+          [[ "$RERUN" =~ ^[0-9]+:[0-9]+(,[0-9]+)*$ ]] || { echo "rerun phải có dạng <phần>:<khối>[,<khối>…]"; exit 1; }
+          [[ "$REASON" =~ ^(overrun:|ha_tang:) ]] || { echo "reason phải bắt đầu bằng overrun: hoặc ha_tang:"; exit 1; }
+          [[ "$RERUN_FROM" =~ ^[0-9]+$ ]] || { echo "cần rerun_from (run ID)"; exit 1; }
+      - name: Danh sách phần
+        id: parts
+        run: |
+          if [ -n "$RERUN" ]; then p="[\"$(echo "$RERUN" | cut -d: -f1)\"]";
+          else p=$(python3 scripts/stage6.py parts "$MODE" "$PARTS"); fi
+          echo "parts=$p" >> "$GITHUB_OUTPUT"; echo "$p"
+      - name: Lưu bản dịch đã kiểm
+        run: mkdir -p frozen && cp target/release/vrp frozen/vrp && sha256sum frozen/vrp | tee frozen/SHA256 && rustc --version >> frozen/SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vrp-stage6
+          path: frozen/
+          retention-days: 7
+
+  run:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.preflight.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: vrp-stage6
+          path: ${{ runner.temp }}/frozen
+      - name: Chuẩn bị
+        run: |
+          chmod +x "${{ runner.temp }}/frozen/vrp"
+          echo "SC=${NAME}_part${{ matrix.part }}" >> "$GITHUB_ENV"
+      - name: Lấy kết quả gốc của phần cần chạy lại
+        if: inputs.rerun != ''
+        run: |
+          gh run download "$RERUN_FROM" -R "$GITHUB_REPOSITORY" -n "${SC}" -D "results/${SC}"
+          blocks=$(echo "$RERUN" | cut -d: -f2 | tr ',' ' ')
+          python3 scripts/rerun_blocks.py "$SDIR/$SC.toml" "results/$SC" "$REASON (run gốc $RERUN_FROM)" $blocks
+      - name: Chạy ${{ env.SC }} bằng bản dịch của preflight (không gọi Cargo)
+        run: |
+          extra=""; [ -n "$RERUN" ] && extra="--resume"
+          python3 scripts/run_scenario.py "$SDIR/$SC.toml" --vrp-bin "${{ runner.temp }}/frozen/vrp" $extra 2>&1 | tee "run_${SC}.log"
+          exit ${PIPESTATUS[0]}
+      - name: Nghiệm thu ${{ env.SC }}
+        if: always()
+        run: python3 scripts/verify_results.py "$SDIR/$SC.toml" "results/$SC" | tee "results/$SC/verify.log"; exit ${PIPESTATUS[0]}
+      - name: Gom log
+        if: always()
+        run: |
+          mkdir -p "results/$SC"
+          cp "run_${SC}.log" "results/$SC/" || true
+          (nproc; grep -m1 "model name" /proc/cpuinfo; cat "${{ runner.temp }}/frozen/SHA256"; echo "run ${{ github.run_id }} ${{ inputs.rerun != '' && 'rerun' || 'goc' }}") > "results/$SC/may.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.SC }}
+          path: results/${{ env.SC }}/
+          retention-days: 90
+
+  merge:
+    needs: [preflight, run]
+    if: always() && needs.preflight.result == 'success' && (inputs.parts == 'all' || inputs.merge_runs != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lấy các phần (các run ở merge_runs theo thứ tự, rồi run này) và kiểm lịch sử chạy lại
+        run: |
+          [[ -z "$MERGE_RUNS" || "$MERGE_RUNS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "merge_runs phải là các run ID cách nhau dấu phẩy"; exit 1; }
+          i=0; dirs=""
+          for id in $(echo "$MERGE_RUNS" | tr ',' ' ') ${{ github.run_id }}; do
+            i=$((i+1)); d="dl/${i}_run$id"; mkdir -p "$d"
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -p "${NAME}_part*" -D "$d" || true
+            dirs="$dirs $d"
+          done
+          n=$(python3 scripts/stage6.py parts "$MODE" all | python3 -c "import json,sys; print(len(json.load(sys.stdin)))")
+          python3 scripts/stage5_collect.py "$NAME" "$n" parts $dirs
+          echo "N=$n" >> "$GITHUB_ENV"
+      - name: Ghép đủ mọi phần
+        run: |
+          python3 scripts/merge_results.py "$SDIR/$NAME.toml" "results/$NAME" $(for k in $(seq 1 $N); do echo "parts/${NAME}_part$k"; done)
+          cp parts/collect_log.json "results/$NAME/"
+      - name: Nghiệm thu bản ghép
+        run: python3 scripts/verify_results.py "$SDIR/$NAME.toml" "results/$NAME" | tee "results/$NAME/verify.log"; exit ${PIPESTATUS[0]}
+      - name: Gom log
+        if: always()
+        run: for d in parts/*; do b=$(basename "$d"); cp "$d/run_$b.log" "results/$NAME/" 2>/dev/null || true; cp "$d/may.txt" "results/$NAME/may_$b.txt" 2>/dev/null || true; cp "$d/verify.log" "results/$NAME/verify_$b.log" 2>/dev/null || true; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.NAME }}-final-${{ github.run_number }}
+          path: results/${{ env.NAME }}/
+          retention-days: 90
+
+  report:
+    if: inputs.experiment == 'report'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Cài scipy đóng băng (1.14.1)
+        run: pip install --break-system-packages scipy==1.14.1 || pip install scipy==1.14.1
+      - name: Lấy kết quả final
+        run: |
+          mkdir -p dl results
+          for id in $(echo "$MERGE_RUNS" | tr ',' ' '); do gh run download "$id" -R "$GITHUB_REPOSITORY" -p "${NAME}-final-*" -D "dl/$id" || true; done
+          src=$(ls -d dl/*/${NAME}-final-* 2>/dev/null | tail -1 || true)
+          [ -n "$src" ] || { echo "thiếu artifact ${NAME}-final-* trong các run ở merge_runs"; exit 1; }
+          cp -r "$src" "results/${NAME}"; echo "kết quả ← $src"
+      - name: Lập bảng (tự nghiệm thu; pilot luôn gắn nhãn không phải kết quả)
+        run: python3 scripts/stage6_report.py "results/${NAME}" "results/bang_${NAME}.md"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.NAME }}-report-${{ github.run_number }}
+          path: results/
+          retention-days: 90
