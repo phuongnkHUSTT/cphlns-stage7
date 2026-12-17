@@ -46,7 +46,7 @@ DataError = stage5.DataError
 
 # --- giá trị ghim ---
 # Bản dịch Stage 6 (rustc 1.100.1, trên runner GitHub). Ghim bằng `python3 scripts/stage6.py pin <sha>` sau workflow stage6/check.
-STAGE6_VRP = None
+STAGE6_VRP = "b8c1eb4f399444f61bc277fc4bc54f824f5220901416d640cd13fbd37ba9aefe"
 UNPINNED = "CHUA_GHIM"
 # Checker không đổi so với Stage 5; bản dịch Stage 5 đóng băng dùng làm mốc hồi quy và đo overhead.
 FROZEN_CHECKER = stage5.FROZEN_CHECKER
