@@ -1,0 +1,66 @@
+# Stage 6 v1.2 / S7-A (short_pilot) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
+name = "stage6_short_pilot_part4"
+description = "Stage 6 v1.2 / S7-A short_pilot, V0-V2 (tau = 0.2 s), seeds 1-2"
+stage6_mode = "short_pilot"
+budget_mode = "fixed_time"
+time_limit = 0.2
+seeds = [1, 2]
+methods = ["alns"]
+keep_solutions = true
+jobs = 1
+output_dir = "results/stage6_short_pilot_part4"
+expect_vrp_sha256 = "CHUA_GHIM"
+expect_checker_sha256 = "b332aca659645313b10d19d9d5b183272e800e9edac6145fd59cee2604612d7c"
+schedule = "scenarios/stage6_short_pilot/stage6_short_pilot_part4_schedule.csv"
+part_of = "stage6_short_pilot"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "V0_DAOB"
+alns_branch = 0
+alns_repair = 0
+policy = 0
+audit = 2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "V1_INTEGRATED"
+alns_branch = 0
+alns_repair = 1
+policy = 0
+audit = 2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[configs]]
+label = "V2_COMMIT_FIRST"
+alns_branch = 0
+alns_repair = 2
+policy = 0
+audit = 2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.2
+alns_delta = 100
+alns_meta = 0
+
+[[instances]]
+path = "dataset/pilot_v3/R201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "18a176aee09ce8b7277ebf759e58631be9a4ab210fe7976f4769685abf4962bf"

@@ -1,4 +1,4 @@
-# Stage 7 v1.1 S7-C (pilot) — sinh bởi scripts/stage7.py; KHÔNG sửa tay
+# Stage 7 v1.2 S7-C (pilot) — sinh bởi scripts/stage7.py; KHÔNG sửa tay
 name = "stage7_pilot"
 description = "Stage 7 S7-C pilot: fleets REF/D-/T- x VF/MF/FF, DAOB std, audit=2, seeds 1-1"
 stage7_mode = "pilot"

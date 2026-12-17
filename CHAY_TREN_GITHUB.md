@@ -99,17 +99,22 @@ Bước `run` chỉ dùng 12 instance calibration (72 lần chạy, khoảng 40�
 
 Thay mục Stage 6 ở trên (Stage 6 v1.0 không chạy production nữa). Một lần ghim dùng cho cả hai workflow.
 
+Bước `check` đo overhead theo quy tắc chốt trước: nếu lần đầu (5 lần lặp) không đạt, workflow tự đo lại đúng một lần (10 lần lặp) và kết luận trên 15 lần gộp; gửi cả hai log `log_overhead.txt` và `log_overhead_gop.txt`.
+
 **Tài khoản của Dương:**
 
 | Bước | Workflow | Thí nghiệm | Chế độ | Ô khác | Kết quả cần gửi Claude |
 |---|---|---|---|---|---|
 | 1 | stage6 | `check` | (bỏ qua) | `frozen_rev` = `8c5cbde` | artifact `stage6-check-…` và `stage6-ghim-…` |
-| 2 | — | — | — | chép nội dung `stage6-ghim-…` vào repo (đè `scripts/stage6.py`, `scenarios/stage6*/`, `scenarios/stage7*/`), commit `[skip ci]`, đẩy lên | mã commit |
+| 2 | — | — | — | chép nội dung `stage6-ghim-…` vào repo (đè `scripts/stage6.py`, `scenarios/stage6*/` (gồm `stage6_short_pilot/`), `scenarios/stage7*/`), commit `[skip ci]`, đẩy lên | mã commit |
 | 3 | stage6 | `run` | `pilot` | `parts` = `all` | artifact `stage6_pilot-final-…` |
 | 4 | stage6 | `report` | `pilot` | `merge_runs` = run ID bước 3 | artifact `stage6_pilot-report-…` |
+| 4b | stage6 | `run` | `short_pilot` | `parts` = `all` | artifact `stage6_short_pilot-final-…` |
+| 4c | stage6 | `report` | `short_pilot` | `merge_runs` = run ID bước 4b | artifact `stage6_short_pilot-report-…` |
 | 5 | stage7 | `run` | `pilot` | `parts` = `all` | artifact `stage7_pilot-final-…` |
 | 6 | stage7 | `report` | `pilot` | `merge_runs` = run ID bước 5 | artifact `stage7_pilot-report-…` |
-| 7 | — | — | — | ký biên bản đóng băng Stage 7 trên commit bước 2; **từ đây không commit thêm gì** | — |
+| 6b | — | — | — | gửi Claude và đồng nghiệp MỌI artifact bước 1–6 để nghiệm thu | — |
+| 7 | — | — | — | ký biên bản đóng băng Stage 7 trên commit bước 2 (chỉ sau khi nghiệm thu bước 6b); **từ đây không commit thêm gì** | — |
 | 8 | stage6 | `run` | `short` | `parts` = `all` | artifact `stage6_short-final-…` |
 | 9 | stage6 | `report` | `short` | `merge_runs` = run ID bước 8 | artifact `stage6_short-report-…` |
 | 10 | stage6 | `run` | `production` | `parts` = `1-15`, rồi `16-30` với `merge_runs` = run ID lần đầu (có thể sang tháng 1) | artifact `stage6-final-…` |

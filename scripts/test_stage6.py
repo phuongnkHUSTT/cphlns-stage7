@@ -50,7 +50,7 @@ class Design(unittest.TestCase):
             self.assertEqual(c["alns_branch"], 0)
 
     def test_run_counts_and_blocks(self):
-        for mode, (n_inst, n_seed, tau) in {"pilot": (6, 2, 1.0), "production": (30, 10, 1.0), "short": (30, 10, 0.2)}.items():
+        for mode, (n_inst, n_seed, tau) in {"pilot": (6, 2, 1.0), "short_pilot": (6, 2, 0.2), "production": (30, 10, 1.0), "short": (30, 10, 0.2)}.items():
             files = stage6.canonical(mode)
             sc_text = files[f"{stage6.MODES[mode]['prefix']}.toml"].decode()
             tmp = tempfile.mkdtemp()
@@ -176,14 +176,41 @@ class Scenarios(unittest.TestCase):
                 stage6.parts("production", bad)
 
 
+def rej_fields(**kw):
+    """Phân rã hợp lệ: 30 đơn bị từ chối = 0 + 10 + 15 + 5 + 0; rejected = audit_rejected."""
+    r = {"audit": 2, "audit_snapshots": 49, "epochs": 49, "rejected": 30, "audit_rejected": 30, "audit_rej_exec_fail": 0,
+         "audit_rej_depot_infeasible_truck_ok": 0}
+    for k, n, dp in (("plan_profitable", 0, 0), ("plan_unprofitable", 10, 0), ("blocked_by_plan", 15, 6), ("blocked_by_exec", 5, 1),
+                     ("depot_infeasible", 0, 0)):
+        r.update({f"audit_rej_{k}": n, f"audit_rej_{k}_depot_profitable": dp, f"audit_rej_{k}_value": 1000.0 * n,
+                  f"audit_rej_{k}_depot_profit": 250.0 * dp})
+    r.update(kw)
+    return r
+
+
+# Đột biến phân rã: mỗi dòng phải bị bộ nghiệm thu bắt (đặc tả Stage 7 v1.2, Mục S7-B2).
+REJ_MUTANTS = [
+    {"audit": 0}, {"audit_snapshots": 48}, {"audit_rej_exec_fail": 1},
+    {"audit_rej_blocked_by_plan": 16},                                   # năm nhóm không cộng đủ
+    {"rejected": 31},                                                    # audit_rejected ≠ rejected
+    {"audit_rejected": 31, "audit_rej_blocked_by_plan": 16},             # cộng đủ nhưng khác rejected
+    {"audit_rej_blocked_by_exec": -5, "audit_rej_plan_unprofitable": 20},  # âm
+    {"audit_rej_blocked_by_exec": 4.5, "audit_rej_plan_unprofitable": 10.5},  # không nguyên
+    {"audit_rej_blocked_by_exec_depot_profitable": 6},                   # bộ đếm phụ vượt nhóm
+    {"audit_rej_blocked_by_plan_depot_profit": 0.0},                     # có đơn lãi mà tổng lãi = 0
+    {"audit_rej_plan_unprofitable_depot_profit": 5.0},                   # tổng lãi > 0 mà không có đơn lãi
+    {"audit_rej_depot_infeasible_truck_ok": 1},                          # vượt nhóm depot_infeasible
+    {"audit_rej_depot_infeasible": 1, "audit_rej_plan_unprofitable": 9, "audit_rej_depot_infeasible_depot_profitable": 1,
+     "audit_rej_depot_infeasible_depot_profit": 3.0},                    # không khả thi tại kho mà lại có lãi tại kho
+    {"audit_rej_blocked_by_exec_value": "nan"}, {"audit_rej_blocked_by_exec": ""}, {"rejected": "inf"},
+]
+
+
 def good_row(cfg="V1_INTEGRATED", **kw):
     code = {c["label"]: c.get("alns_repair", 0) for c in stage6.CONFIGS}[cfg]
     r = {"status": "ok", "config": cfg, "alns_repair": code, "s6_reconstructions": 90, "s6_new_admitted": 40, "s6_new_before_com": 5,
          "s6_reconstruct_seconds": 0.1, "repair_attempts": 100, "repair_infeasible": 8, "repair_timeout": 1, "candidate_timeout": 1,
-         "nb_removed": 500, "search_iterations": 100, "new_best_candidates": 3, "iterations": 100, "epochs": 49,
-         "audit": 2, "audit_snapshots": 49, "audit_rejected": 30, "audit_rej_exec_fail": 0, "audit_rej_plan_profitable": 0,
-         "audit_rej_plan_unprofitable": 10, "audit_rej_blocked_by_plan": 15, "audit_rej_blocked_by_exec": 5, "audit_rej_depot_infeasible": 0,
-         "audit_rej_blocked_by_plan_depot_profitable": 6, "audit_rej_blocked_by_exec_depot_profitable": 1}
+         "nb_removed": 500, "search_iterations": 100, "new_best_candidates": 3, "iterations": 100, **rej_fields()}
     if cfg == "V2_COMMIT_FIRST":
         r["s6_new_before_com"] = 0
     r.update(kw)
@@ -198,12 +225,15 @@ class RowChecks(unittest.TestCase):
         for lab in stage6.LABELS:
             self.assertEqual(self.errs(good_row(lab)), [], lab)
 
-    def test_rejection_decomposition_checked(self):
-        self.assertTrue(self.errs(good_row(audit=0)))
-        self.assertTrue(self.errs(good_row(audit_snapshots=48)))
-        self.assertTrue(self.errs(good_row(audit_rej_exec_fail=1)))
-        self.assertTrue(self.errs(good_row(audit_rej_blocked_by_plan=16)), "năm nhóm phải cộng đủ")
-        self.assertTrue(self.errs(good_row(audit_rej_blocked_by_exec="")))
+    def test_rejection_decomposition_mutants_are_caught(self):
+        self.assertEqual(stage6.rejection_errors("j", {k: str(v) for k, v in rej_fields().items()}), [])
+        for m in REJ_MUTANTS:
+            self.assertTrue(self.errs(good_row(**m)), f"đột biến không bị bắt: {m}")
+            self.assertTrue(stage6.rejection_errors("j", {k: str(v) for k, v in rej_fields(**m).items()}), m)
+        for k in stage6.REJ_INT + stage6.REJ_REAL:
+            r = good_row()
+            del r[k]
+            self.assertTrue(self.errs(r), f"thiếu {k} không bị bắt")
 
     def test_missing_or_malformed_counter(self):
         for k in ("s6_reconstructions", "s6_new_admitted", "s6_new_before_com", "s6_reconstruct_seconds", "alns_repair"):

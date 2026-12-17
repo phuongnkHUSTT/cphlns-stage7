@@ -43,9 +43,11 @@ NAME = {"V0_DAOB": "V0 ALNS-DAOB", "V1_INTEGRATED": "V1 Chèn tích hợp", "V2_
 PRIMARY = ("V1_INTEGRATED", "V2_COMMIT_FIRST", "Chèn tích hợp hay chèn cam kết trước (cùng Greedy/Regret, RRP-1, ITSR-2)")
 SECONDARY = ("V0_DAOB", "V1_INTEGRATED", "DAOB so với chính sách cố định RRP-1/RIPP-1/ITSR-2")
 REJ = ["plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec", "depot_infeasible"]
-REJ_NAME = {"plan_profitable": "chèn được vào kế hoạch, lợi nhuận dương", "plan_unprofitable": "chèn được vào kế hoạch, lợi nhuận ≤ 0",
-            "blocked_by_plan": "bị kế hoạch hiện tại chặn", "blocked_by_exec": "bị phần đang thực thi chặn",
-            "depot_infeasible": "không khả thi kể cả khi xe rảnh tại kho"}
+REJ_NAME = {"plan_profitable": "có vị trí chèn đơn lẻ vào kế hoạch, lợi nhuận dương",
+            "plan_unprofitable": "có vị trí chèn đơn lẻ vào kế hoạch, lợi nhuận ≤ 0",
+            "blocked_by_plan": "không chèn được vào kế hoạch, chèn được khi chỉ giữ phần đang thực thi",
+            "blocked_by_exec": "chỉ chèn được khi mọi xe rảnh tại kho",
+            "depot_infeasible": "không chèn được kể cả khi mọi xe rảnh tại kho"}
 CASES = {
     (True, False): "Khác biệt có ý nghĩa thống kê; CHƯA chứng minh được khác biệt có ý nghĩa thực tiễn (không loại trừ được |θ| < 0,3 %)",
     (True, True): "Khác biệt có ý nghĩa thống kê nhưng nằm trong biên tương đương: không đáng kể về thực tiễn",
@@ -158,7 +160,7 @@ def same_commit(rows, mode, head=None):
     if len(revs) != 1 or None in revs or "" in revs:
         raise ReportError(f"các lần chạy không cùng một commit: {sorted(map(str, revs))}")
     rev = next(iter(revs))
-    if mode != "pilot":
+    if "pilot" not in mode:
         if head is None:
             head = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=rs.ROOT, capture_output=True, text=True).stdout.strip()
             if subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=rs.ROOT, capture_output=True, text=True).stdout.strip():
@@ -198,7 +200,7 @@ def rej_rows(T, labels, insts, name):
     """Bảng phân rã đơn bị từ chối (S7-B2). Tỉ lệ = tổng theo nhóm / tổng đơn bị từ chối, tính trên từng instance (gộp seed) rồi
     lấy trung bình đều 30 instance; instance không có đơn bị từ chối bị bỏ khỏi trung bình tỉ lệ (ghi số instance dùng)."""
     L = ["| Cấu hình | Đơn bị từ chối / lần chạy | " + " | ".join(f"{k} ({REJ_NAME[k]})" for k in REJ)
-         + " | trong đó lợi nhuận dương nếu xe được dành riêng: bị kế hoạch chặn / bị thực thi chặn | Số instance dùng |",
+         + " | trong đó có lãi khi mọi xe rảnh tại kho: blocked_by_plan / blocked_by_exec | Số instance dùng |",
          "|---" * (len(REJ) + 4) + "|"]
     for lab in labels:
         rr = [r for i in insts for r in T[lab][i]]
@@ -220,7 +222,7 @@ def main(res_dir, out=None, verify=True, head=None):
     mode = mode_of(res_dir)
     M = stage6.MODES[mode]
     import scipy
-    if mode != "pilot" and scipy.__version__ != SCIPY_PIN:
+    if "pilot" not in mode and scipy.__version__ != SCIPY_PIN:
         raise ReportError(f"bảng chính thức cần scipy {SCIPY_PIN} (đang có {scipy.__version__}); dùng workflow stage6 (report)")
     rows = load(res_dir, os.path.join(rs.ROOT, M["dir"], f"{M['prefix']}.toml"), verify)
     if len(rows) != M["runs"]:
@@ -239,11 +241,11 @@ def main(res_dir, out=None, verify=True, head=None):
         for i, rr in cells.items():
             if sorted(int(r["seed"]) for r in rr) != M["seeds"]:
                 raise ReportError(f"{lab}/{short_name(i)}: seed {sorted(int(r['seed']) for r in rr)} khác {M['seeds']}")
-    tag = {"pilot": f" [{PILOT}]", "short": f" [{ROBUST}]"}.get(mode, "")
+    tag = {"pilot": f" [{PILOT}]", "short_pilot": f" [{PILOT}; ngân sách Short]", "short": f" [{ROBUST}]"}.get(mode, "")
     ns = len(M["seeds"])
-    head_ = {"production": "KẾT QUẢ CHÍNH THỨC (Standard)", "short": ROBUST, "pilot": PILOT}[mode]
+    head_ = {"production": "KẾT QUẢ CHÍNH THỨC (Standard)", "short": ROBUST, "pilot": PILOT, "short_pilot": PILOT + " (Short)"}[mode]
     L = [f"# Stage 7 / S7-A: {head_} — chèn tích hợp và chèn cam kết trước", ""]
-    if mode == "pilot":
+    if "pilot" in mode:
         L += [f"> **{PILOT}.** {len(insts)} instance pilot × {ns} seed ({len(rows)} lần chạy). Chỉ dùng để kiểm tra quy trình và bộ đếm; "
               "không dùng để chọn hay chỉnh bất cứ gì, không trích dẫn.", ""]
     L += [f"Commit `{rev}`; chế độ `{mode}`; {len(rows)} lần chạy; bản dịch `vrp` {(stage6.STAGE6_VRP or stage6.UNPINNED)[:12]}…, "
@@ -281,8 +283,12 @@ def main(res_dir, out=None, verify=True, head=None):
           "Mỗi epoch, trên lời giải cuối của epoch (trước khi chốt nhận đơn), mỗi đơn bị từ chối được xếp vào đúng một nhóm theo thứ tự: "
           "chèn được vào kế hoạch hiện tại (lợi nhuận dương / không dương); nếu không, chèn được khi chỉ giữ phần đang thực thi (chuyến đã "
           "khởi hành, phần còn lại của xe tải đang chạy với điểm dừng chưa phục vụ được bỏ) thì là *bị kế hoạch chặn*; nếu không, chèn được "
-          "khi mọi xe rảnh tại kho thì là *bị thực thi chặn*; còn lại là *không khả thi kể cả khi xe rảnh tại kho*. Một đơn bị từ chối ở "
-          "nhiều epoch được đếm ở mỗi epoch. Phép phân rã chỉ đọc, chạy ngoài hạn chót, không đổi quỹ đạo.", ""]
+          "khi mọi xe rảnh tại kho thì là *bị thực thi chặn*; còn lại là *không khả thi kể cả khi xe rảnh tại kho*. Mỗi đơn chỉ bị "
+          "từ chối (vĩnh viễn) một lần, ở epoch đầu tiên nhìn thấy nó, nên được đếm đúng một lần; tổng năm nhóm = số đơn bị từ chối. "
+          "\"Chèn được\" nghĩa là có vị trí chèn ĐƠN LẺ (chèn rẻ nhất, không xếp lại tuyến) vào trạng thái tương ứng; không có vị trí chèn "
+          "đơn lẻ KHÔNG có nghĩa là không tồn tại phương án phục vụ có lãi. Cột \"có lãi khi mọi xe rảnh tại kho\" là lợi nhuận chèn "
+          "đơn lẻ dương trên trạng thái mọi xe rảnh tại kho tại thời điểm quyết định; là con số trên giấy, không cộng thành mức đạt được. "
+          "Phép phân rã chỉ đọc, chạy ngoài hạn chót, không đổi quỹ đạo.", ""]
     L += rej_rows(T, stage6.LABELS, insts, lambda x: NAME[x])
 
     # Kiểm định

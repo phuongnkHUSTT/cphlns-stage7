@@ -1,0 +1,7 @@
+order,block,instance,seed,budget,offset,position,config,method,job_id
+6,2,dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,0,V2_COMMIT_FIRST,alns,V2_COMMIT_FIRST__C201_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+7,2,dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,1,V0_DAOB,alns,V0_DAOB__C201_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+8,2,dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,0.2,2,2,V1_INTEGRATED,alns,V1_INTEGRATED__C201_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+9,3,dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,0,0,V0_DAOB,alns,V0_DAOB__C201_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+10,3,dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,0,1,V1_INTEGRATED,alns,V1_INTEGRATED__C201_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2
+11,3,dataset/pilot_v3/C201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,2,0.2,0,2,V2_COMMIT_FIRST,alns,V2_COMMIT_FIRST__C201_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s2

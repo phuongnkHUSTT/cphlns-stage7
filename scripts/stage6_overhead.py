@@ -15,6 +15,11 @@ Phần B — fixed-time (chỉ báo cáo, không có ngưỡng): 6 pilot × V0, 
 mỗi epoch thực hiện được của từng bản và tỉ lệ chênh.
 
 Ghi <thư_mục_ra>/stage6_overhead.json và .md; thoát 1 nếu phần A không đạt.
+
+Quy tắc đo lại (Stage 7 v1.2, chốt trước): lần đo đầu 5 lần lặp. Nếu KHÔNG ĐẠT, được đo thêm ĐÚNG MỘT lần, 10 lần lặp, cùng runner,
+bằng `--pool <stage6_overhead.json của lần đầu> --reps 10`; kết luận tính trên MỌI cặp của hai lần gộp lại (15 lần lặp), không
+chọn lần đo thuận lợi hơn. `--pool` từ chối nếu lần đầu đã đạt, đã là lần gộp, khác bản dịch, khác số vòng hoặc khác ngưỡng. Mọi
+log (cả lần không đạt) được giữ và báo cáo.
 """
 import argparse
 import hashlib
@@ -50,14 +55,25 @@ def main(argv):
     ap.add_argument("--ft-seeds", default="1")
     ap.add_argument("--threshold", type=float, default=2.0)
     ap.add_argument("--skip-ft", action="store_true")
+    ap.add_argument("--pool", default="", help="stage6_overhead.json của lần đo đầu KHÔNG ĐẠT (đo lại một lần, gộp mọi cặp)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     bins = {"frozen": a.frozen, "new": a.new}
+    prior = None
+    if a.pool:
+        prior = json.load(open(a.pool))
+        why = [m for m, bad in (("lần đầu đã ĐẠT, không đo lại", prior.get("pass")),
+                                ("lần đầu đã là lần gộp; chỉ được đo lại một lần", prior.get("pooled_from")),
+                                ("khác bản dịch", (prior["frozen_vrp_sha256"], prior["new_vrp_sha256"]) != (sha(a.frozen), sha(a.new))),
+                                ("khác số vòng", prior["iters"] != a.iters), ("khác ngưỡng", prior["threshold_pct"] != a.threshold)) if bad]
+        if why:
+            raise SystemExit(f"LỖI --pool: {'; '.join(why)}")
     insts = {f: os.path.join(ROOT, "dataset", "pilot_v3", f"{f}_s1_d60_P1_t2_d2_e300_c0.4_L1800.json") for f in PILOTS}
 
     # Phần A
-    pairs = []
-    for rep in range(1, a.reps + 1):
+    pairs = list(prior["pairs"]) if prior else []
+    off = prior["reps"] if prior else 0
+    for rep in range(off + 1, off + a.reps + 1):
         order = ["frozen", "new"] if rep % 2 else ["new", "frozen"]
         for fam, inst in insts.items():
             for label, margs in METHODS.items():
@@ -71,6 +87,14 @@ def main(argv):
                               "frozen_s": t["frozen"]["search_seconds"], "new_s": t["new"]["search_seconds"]})
                 print(f"A rep {rep} {label:10s} {fam:6s}: đóng băng {t['frozen']['search_seconds']:.3f} s, "
                       f"Stage 6 {t['new']['search_seconds']:.3f} s", flush=True)
+    def summarize(ps_all):
+        out = {}
+        for label in METHODS:
+            ps = [p for p in ps_all if p["config"] == label]
+            tf, tn = sum(p["frozen_s"] for p in ps), sum(p["new_s"] for p in ps)
+            out[label] = {"pairs": len(ps), "overhead_pct": 100 * (tn / tf - 1)}
+        return out
+
     summary_a = {}
     for label in METHODS:
         ps = [p for p in pairs if p["config"] == label]
@@ -105,20 +129,34 @@ def main(argv):
             summary_b[label] = {"runs": len(rs), "frozen_iter_per_epoch": f / len(rs), "new_iter_per_epoch": n / len(rs),
                                 "change_pct": 100 * (n / f - 1)}
 
-    res = {"frozen_vrp_sha256": sha(a.frozen), "new_vrp_sha256": sha(a.new), "threshold_pct": a.threshold, "reps": a.reps,
+    rounds = []
+    if prior:
+        rounds.append({"reps": prior["reps"], "pass": prior["pass"], "fixed_iteration": summarize(prior["pairs"])})
+        new_pairs = [p for p in pairs if p["rep"] > off]
+        sub = summarize(new_pairs)
+        rounds.append({"reps": a.reps, "pass": all(v["overhead_pct"] <= a.threshold for v in sub.values()), "fixed_iteration": sub})
+    res = {"frozen_vrp_sha256": sha(a.frozen), "new_vrp_sha256": sha(a.new), "threshold_pct": a.threshold, "reps": off + a.reps,
+           "pooled_from": a.pool or None, "rounds": rounds,
            "iters": a.iters, "cpu": open("/proc/cpuinfo").read().split("model name")[1].split("\n")[0].strip("\t: ")
            if os.path.exists("/proc/cpuinfo") else "", "fixed_iteration": summary_a, "fixed_time": summary_b, "pass": ok,
            "pairs": pairs, "fixed_time_runs": ft}
     json.dump(res, open(os.path.join(a.out, "stage6_overhead.json"), "w"), indent=1, ensure_ascii=False)
     L = ["# Đo overhead bộ đếm Stage 6", "", f"Máy: {res['cpu']}", f"Bản đóng băng: `{res['frozen_vrp_sha256']}`",
          f"Bản Stage 6: `{res['new_vrp_sha256']}`", "",
-         f"## A. Fixed-iteration ({a.iters} vòng/epoch, 6 pilot × seed 1 × {a.reps} lần lặp, xen kẽ ABBA) — ngưỡng {a.threshold:g} %", "",
+         f"## A. Fixed-iteration ({a.iters} vòng/epoch, 6 pilot × seed 1 × {off + a.reps} lần lặp"
+         f"{f' GỘP: {off} lần đầu (KHÔNG ĐẠT) + {a.reps} lần đo lại' if prior else ''}, xen kẽ ABBA) — ngưỡng {a.threshold:g} %", "",
          "| Thuật toán | Số cặp | Tổng đóng băng (s) | Tổng Stage 6 (s) | Overhead tổng | Trung vị từng cặp | Q1–Q3 | Kết luận |",
          "|---|---|---|---|---|---|---|---|"]
     for k, v in summary_a.items():
         L.append(f"| {k} | {v['pairs']} | {v['frozen_total_s']:.2f} | {v['new_total_s']:.2f} | {v['overhead_pct']:+.2f} % | "
                  f"{v['median_pair_overhead_pct']:+.2f} % | {v['q1_pair_overhead_pct']:+.2f} … {v['q3_pair_overhead_pct']:+.2f} % | "
                  f"{'ĐẠT' if v['overhead_pct'] <= a.threshold else 'KHÔNG ĐẠT'} |")
+    if rounds:
+        L += ["", "Từng lần đo (báo cáo đủ; kết luận theo dòng gộp ở bảng trên):", "", "| Lần | Lần lặp | " + " | ".join(METHODS) + " | Kết luận lần đó |",
+              "|---|---|" + "---|" * len(METHODS) + "---|"]
+        for k, r in enumerate(rounds, 1):
+            L.append(f"| {k} | {r['reps']} | " + " | ".join(f"{r['fixed_iteration'][m]['overhead_pct']:+.2f} %" for m in METHODS)
+                     + f" | {'ĐẠT' if r['pass'] else 'KHÔNG ĐẠT'} |")
     if summary_b:
         L += ["", "## B. Fixed-time (τ = 1,0 s; chỉ báo cáo)", "", "| Thuật toán | Số lần | Vòng/epoch đóng băng | Vòng/epoch Stage 6 | Chênh |",
               "|---|---|---|---|---|"]

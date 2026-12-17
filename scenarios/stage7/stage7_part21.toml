@@ -1,4 +1,4 @@
-# Stage 7 v1.1 S7-C (production) — sinh bởi scripts/stage7.py; KHÔNG sửa tay
+# Stage 7 v1.2 S7-C (production) — sinh bởi scripts/stage7.py; KHÔNG sửa tay
 name = "stage7_part21"
 description = "Stage 7 S7-C production: fleets REF/D-/T- x VF/MF/FF, DAOB std, audit=2, seeds 1-10"
 stage7_mode = "production"

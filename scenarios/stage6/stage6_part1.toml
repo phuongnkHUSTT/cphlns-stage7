@@ -1,6 +1,6 @@
-# Stage 6 v1.1 / S7-A (production) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
+# Stage 6 v1.2 / S7-A (production) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
 name = "stage6_part1"
-description = "Stage 6 v1.1 / S7-A production, V0-V2 (tau = 1.0 s), seeds 1-10"
+description = "Stage 6 v1.2 / S7-A production, V0-V2 (tau = 1.0 s), seeds 1-10"
 stage6_mode = "production"
 budget_mode = "fixed_time"
 time_limit = 1.0

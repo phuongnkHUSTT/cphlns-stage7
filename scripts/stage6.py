@@ -13,10 +13,11 @@ dữ liệu của S7-B2. Chung: Fully-flexible, tham số ALNS đóng băng củ
 (instance, seed): ba cấu hình chạy liền nhau trên cùng runner, thứ tự xoay vòng.
 
 Chế độ: production (Standard τ = 1,0 s; 30 benchmark × seed 1–10 = 900 lần; kiểm định chính), short (Short τ = 0,2 s; 900 lần;
-cùng các phép, báo cáo là kiểm tra độ vững), pilot (Standard; 6 pilot × seed 1–2 = 36 lần; chỉ kiểm tra kỹ thuật).
+cùng các phép, báo cáo là kiểm tra độ vững), pilot (Standard) và short_pilot (Short): 6 pilot × seed 1–2 = 36 lần mỗi chế độ, chỉ
+kiểm tra kỹ thuật.
 
 Dùng:
-  python3 scripts/stage6.py production|short|pilot   sinh kịch bản của chế độ (KHÔNG sửa tay)
+  python3 scripts/stage6.py production|short|pilot|short_pilot  sinh kịch bản của chế độ (KHÔNG sửa tay)
   python3 scripts/stage6.py check <mode>             kiểm dữ liệu và kịch bản đã commit (trùng từng byte với bộ chuẩn)
   python3 scripts/stage6.py pins <vrp>               kiểm SHA-256 của bản dịch và checker so với giá trị ghim (preflight)
   python3 scripts/stage6.py pin <sha256>             GHIM SHA-256 bản dịch (do workflow stage6/check in ra, rustc 1.100.1): sửa
@@ -26,6 +27,7 @@ Dùng:
 Chưa ghim (STAGE6_VRP = None) thì kịch bản ghi expect_vrp_sha256 = "CHUA_GHIM" và mọi lần chạy đều bị từ chối.
 """
 import functools
+import math
 import json
 import os
 import re
@@ -74,6 +76,7 @@ MODES = {
     "production": {"dir": "scenarios/stage6", "prefix": "stage6", "seeds": list(range(1, 11)), "runs": 900, "n": 30, "budget": "std"},
     "short": {"dir": "scenarios/stage6_short", "prefix": "stage6_short", "seeds": list(range(1, 11)), "runs": 900, "n": 30, "budget": "short"},
     "pilot": {"dir": "scenarios/stage6_pilot", "prefix": "stage6_pilot", "seeds": [1, 2], "runs": 36, "n": 6, "budget": "std"},
+    "short_pilot": {"dir": "scenarios/stage6_short_pilot", "prefix": "stage6_short_pilot", "seeds": [1, 2], "runs": 36, "n": 6, "budget": "short"},
 }
 
 
@@ -81,7 +84,7 @@ def check_data(mode):
     """Danh sách instance (path, sha256) của chế độ; dữ liệu phải khớp manifest 48 instance đóng băng (kiểm như Stage 5)."""
     if mode in ("production", "short"):
         return stage5.check_data("production")
-    if mode != "pilot":
+    if mode not in ("pilot", "short_pilot"):
         raise DataError(f"chế độ không hợp lệ: {mode}")
     stage5.check_data("smoke")  # kiểm manifest, 6 pilot và 12 calibration trùng từng byte
     rows = sorted((r for r in stage5.manifest_rows() if r["split"] == "pilot"), key=lambda r: r["instance_id"])
@@ -102,7 +105,7 @@ def vrp_pin():
 
 def text(mode, name, desc, insts, sched, part_of, seeds, pin):
     budget = MODES[mode]["budget"]
-    L = [f"# Stage 6 v1.1 / S7-A ({mode}) — sinh bởi scripts/stage6.py; KHÔNG sửa tay", f'name = "{name}"', f'description = "{desc}"',
+    L = [f"# Stage 6 v1.2 / S7-A ({mode}) — sinh bởi scripts/stage6.py; KHÔNG sửa tay", f'name = "{name}"', f'description = "{desc}"',
          f'stage6_mode = "{mode}"', 'budget_mode = "fixed_time"', f"time_limit = {stage5.TAU[budget]}",
          f"seeds = {stage5.fmt(seeds)}", 'methods = ["alns"]', "keep_solutions = true", "jobs = 1", f'output_dir = "results/{name}"',
          f'expect_vrp_sha256 = "{pin}"', f'expect_checker_sha256 = "{FROZEN_CHECKER}"', f'schedule = "{sched}"']
@@ -126,7 +129,7 @@ def generate(mode, root=ROOT, quiet=False, pin=None):
     for f in os.listdir(out):
         os.remove(os.path.join(out, f))
     name = M["prefix"]
-    desc = f"Stage 6 v1.1 / S7-A {mode}, V0-V2 (tau = {stage5.TAU[M['budget']]} s), seeds {M['seeds'][0]}-{M['seeds'][-1]}"
+    desc = f"Stage 6 v1.2 / S7-A {mode}, V0-V2 (tau = {stage5.TAU[M['budget']]} s), seeds {M['seeds'][0]}-{M['seeds'][-1]}"
     full = os.path.join(out, f"{name}.toml")
     with open(full, "w") as f:
         f.write(text(mode, name, desc, insts, f"{M['dir']}/{name}_schedule.csv", None, M["seeds"], pin))
@@ -220,6 +223,56 @@ S6_FIELDS = ["s6_reconstructions", "s6_new_admitted", "s6_new_before_com", "s6_r
              "audit_rej_depot_infeasible"]
 
 
+REJ = ["plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec", "depot_infeasible"]
+REJ_INT = (["audit", "audit_snapshots", "epochs", "audit_rejected", "rejected", "audit_rej_exec_fail", "audit_rej_depot_infeasible_truck_ok"]
+           + [f"audit_rej_{k}" for k in REJ] + [f"audit_rej_{k}_depot_profitable" for k in REJ])
+REJ_REAL = [f"audit_rej_{k}_{x}" for k in REJ for x in ("value", "depot_profit")]
+
+
+def rejection_errors(jid, r):
+    """Bất biến của phân rã đơn bị từ chối (audit=2), dùng chung cho S7-A và S7-C (đặc tả Stage 7 v1.2):
+    - mọi bộ đếm có mặt, nguyên, không âm; giá trị / lợi nhuận hữu hạn, không âm (thiếu hay sai định dạng là lỗi, không coi là 0);
+    - audit = 2; số trạng thái chụp = số epoch; không lần nào dựng trạng thái thực thi bị lỗi;
+    - năm nhóm cộng đúng audit_rejected, và audit_rejected = rejected (mỗi đơn bị từ chối vĩnh viễn đúng một lần, ở finalize_admissions);
+    - bộ đếm phụ không vượt nhóm: <nhóm>_depot_profitable ≤ <nhóm>; depot_infeasible_truck_ok ≤ depot_infeasible;
+      depot_infeasible_depot_profitable = 0 (không chèn được khi xe rảnh tại kho thì không thể có lãi ở đó);
+    - <nhóm>_depot_profit = 0 khi <nhóm>_depot_profitable = 0, và > 0 khi ngược lại."""
+    errs, v = [], {}
+    for k in REJ_INT + REJ_REAL:
+        try:
+            x = float(r.get(k, ""))
+        except (TypeError, ValueError):
+            errs.append(f"{jid}: {k} = {r.get(k)!r} thiếu hoặc sai định dạng (không coi là 0)")
+            continue
+        if not math.isfinite(x) or x < 0 or (k in REJ_INT and x != int(x)):
+            errs.append(f"{jid}: {k} = {r.get(k)!r} phải {'nguyên, ' if k in REJ_INT else ''}hữu hạn, không âm")
+            continue
+        v[k] = x
+    if errs:
+        return errs
+    if int(v["audit"]) != AUDIT:
+        errs.append(f"{jid}: audit = {v['audit']:g}, cần {AUDIT}")
+    if v["audit_snapshots"] != v["epochs"]:
+        errs.append(f"{jid}: số trạng thái chụp {v['audit_snapshots']:g} khác số epoch {v['epochs']:g}")
+    if v["audit_rej_exec_fail"] != 0:
+        errs.append(f"{jid}: audit_rej_exec_fail = {v['audit_rej_exec_fail']:g} (phải 0)")
+    if sum(v[f"audit_rej_{k}"] for k in REJ) != v["audit_rejected"]:
+        errs.append(f"{jid}: năm nhóm đơn bị từ chối không cộng đủ audit_rejected")
+    if v["audit_rejected"] != v["rejected"]:
+        errs.append(f"{jid}: audit_rejected = {v['audit_rejected']:g} khác rejected = {v['rejected']:g}")
+    for k in REJ:
+        n, dp, pr = v[f"audit_rej_{k}"], v[f"audit_rej_{k}_depot_profitable"], v[f"audit_rej_{k}_depot_profit"]
+        if dp > n:
+            errs.append(f"{jid}: audit_rej_{k}_depot_profitable = {dp:g} vượt số đơn của nhóm ({n:g})")
+        if (dp == 0) != (pr == 0):
+            errs.append(f"{jid}: audit_rej_{k}_depot_profit = {pr:g} không khớp số đơn có lãi ({dp:g})")
+    if v["audit_rej_depot_infeasible_depot_profitable"] != 0:
+        errs.append(f"{jid}: depot_infeasible có đơn lãi tại kho (mâu thuẫn định nghĩa)")
+    if v["audit_rej_depot_infeasible_truck_ok"] > v["audit_rej_depot_infeasible"]:
+        errs.append(f"{jid}: audit_rej_depot_infeasible_truck_ok vượt số đơn nhóm depot_infeasible")
+    return errs
+
+
 def row_errors(sc, rows, ids):
     """Kiểm từng dòng kết quả Stage 6 v1.1: đủ bộ đếm cơ chế và phân rã (audit=2), đúng cấu hình V0–V2, bất biến kế toán."""
     errs = []
@@ -236,14 +289,9 @@ def row_errors(sc, rows, ids):
         if len(vals) != len(S6_FIELDS):
             continue
         cfg = r.get("config")
-        if int(vals["audit"]) != AUDIT or vals["audit_snapshots"] != vals["epochs"] or vals["audit_rej_exec_fail"] != 0:
-            errs.append(f"{jid}: phân rã đơn bị từ chối không hợp lệ (audit={vals['audit']:g}, trạng thái chụp {vals['audit_snapshots']:g}"
-                        f"/{vals['epochs']:g}, exec_fail {vals['audit_rej_exec_fail']:g})")
-        if sum(vals[f"audit_rej_{k}"] for k in ("plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec",
-                                                 "depot_infeasible")) != vals["audit_rejected"]:
-            errs.append(f"{jid}: năm nhóm đơn bị từ chối không cộng đủ audit_rejected")
+        errs += rejection_errors(jid, r)
         if cfg not in want_code:
-            errs.append(f"{jid}: cấu hình {cfg} không thuộc V0–V5")
+            errs.append(f"{jid}: cấu hình {cfg} không thuộc V0–V2")
             continue
         if int(vals["alns_repair"]) != want_code[cfg]:
             errs.append(f"{jid}: alns_repair = {vals['alns_repair']:g} khác cấu hình {cfg}")

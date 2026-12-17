@@ -17,6 +17,7 @@ import stage5  # noqa: E402
 import stage7  # noqa: E402
 import stage7_data  # noqa: E402
 import stage7_report  # noqa: E402
+from test_stage6 import REJ_MUTANTS, rej_fields  # noqa: E402
 
 
 class Data(unittest.TestCase):
@@ -96,10 +97,7 @@ class Design(unittest.TestCase):
 
 def good_row(fleet="REF", cfg="FF", **kw):
     t, d = {"REF": (2, 2), "D-": (2, 1), "T-": (1, 2)}[fleet]
-    r = {"status": "ok", "config": cfg, "trucks": t, "drones": d, "audit": 2, "audit_snapshots": 49, "epochs": 49, "audit_rejected": 30,
-         "audit_rej_exec_fail": 0, "audit_rej_plan_profitable": 0, "audit_rej_plan_unprofitable": 12, "audit_rej_blocked_by_plan": 14,
-         "audit_rej_blocked_by_exec": 4, "audit_rej_depot_infeasible": 0, "audit_rej_blocked_by_plan_depot_profitable": 5,
-         "audit_rej_blocked_by_exec_depot_profitable": 1}
+    r = {"status": "ok", "config": cfg, "trucks": t, "drones": d, **rej_fields()}
     r.update(kw)
     return {k: str(v) for k, v in r.items()}
 
@@ -120,11 +118,15 @@ class RowChecks(unittest.TestCase):
         self.assertTrue(self.errs(good_row("REF"), "p_d"))
         self.assertTrue(self.errs(good_row("D-"), "p_t"))
 
-    def test_decomposition(self):
-        self.assertTrue(self.errs(good_row(audit=0)))
-        self.assertTrue(self.errs(good_row(audit_rej_blocked_by_exec=5)))
-        self.assertTrue(self.errs(good_row(audit_rej_exec_fail=2)))
-        self.assertTrue(self.errs(good_row(audit_rejected="")))
+    def test_decomposition_mutants_are_caught(self):
+        for m in REJ_MUTANTS:
+            self.assertTrue(self.errs(good_row(**m)), f"đột biến không bị bắt: {m}")
+
+    def test_wrong_policy_or_missing_fleet(self):
+        self.assertTrue(self.errs(good_row(cfg="XX")))
+        r = good_row()
+        del r["trucks"]
+        self.assertTrue(self.errs(r))
 
 
 def fake_results(tmp, mode="pilot", n_runs=None, rev="abc123", ff_bonus=0.01):

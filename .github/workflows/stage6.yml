@@ -5,7 +5,7 @@
 #            từng bit (V0/V5 mặc định; V0/V5 với audit=2; ALNS-DAOB VF/MF/FF × đội xe REF/D-/T- với audit=2), đo overhead (ABBA,
 #            ngưỡng 2 %), in SHA-256 bản dịch và tạo artifact `stage6-ghim` (scripts/stage6.py đã ghim + mọi kịch bản Stage 6 v1.1
 #            và Stage 7 sinh lại) để commit. Một lần ghim dùng cho cả S7-A và S7-C (workflow stage7).
-#   run    — chạy kịch bản S7-A: mode = pilot (6 pilot × 2 seed, chỉ kiểm tra kỹ thuật), production (Standard, 30 × 10, kiểm định
+#   run    — chạy kịch bản S7-A: mode = pilot / short_pilot (6 pilot × 2 seed, Standard / Short, chỉ kiểm tra kỹ thuật), production (Standard, 30 × 10, kiểm định
 #            chính), short (Short τ = 0,2 s, 30 × 10, kiểm tra độ vững). production/short CHỈ sau khi ký biên bản đóng băng Stage 7.
 #            Preflight, phần, khối, ghép, chạy lại: như Stage 5/6.
 #   report — lập bảng từ artifact final (ghi run ID ở merge_runs), scipy 1.14.1.
@@ -23,7 +23,7 @@ on:
         description: "Chế độ (run/report)"
         required: true
         type: choice
-        options: [pilot, production, short]
+        options: [pilot, short_pilot, production, short]
       frozen_rev:
         description: "check: commit của bản Stage 5 đóng băng (repo sinh viên: 8c5cbde)"
         required: false
@@ -58,8 +58,8 @@ defaults:
     shell: bash
 
 env:
-  NAME: ${{ inputs.mode == 'production' && 'stage6' || (inputs.mode == 'short' && 'stage6_short' || 'stage6_pilot') }}
-  SDIR: ${{ inputs.mode == 'production' && 'scenarios/stage6' || (inputs.mode == 'short' && 'scenarios/stage6_short' || 'scenarios/stage6_pilot') }}
+  NAME: ${{ inputs.mode == 'production' && 'stage6' || (inputs.mode == 'short' && 'stage6_short' || (inputs.mode == 'short_pilot' && 'stage6_short_pilot' || 'stage6_pilot')) }}
+  SDIR: ${{ inputs.mode == 'production' && 'scenarios/stage6' || (inputs.mode == 'short' && 'scenarios/stage6_short' || (inputs.mode == 'short_pilot' && 'scenarios/stage6_short_pilot' || 'scenarios/stage6_pilot')) }}
   GH_TOKEN: ${{ github.token }}
   MODE: ${{ inputs.mode }}
   PARTS: ${{ inputs.parts }}
@@ -103,15 +103,20 @@ jobs:
         run: python3 scripts/stage6_regress.py out/vrp_stage5 out/vrp_stage6 out/hoi_quy_audit2 --new-args audit=2 2>&1 | tee out/log_hoi_quy_audit2.txt; exit ${PIPESTATUS[0]}
       - name: Hồi quy S7-C — ALNS-DAOB VF/MF/FF trên đội xe REF/D-/T-, audit=2
         run: python3 scripts/stage6_regress.py out/vrp_stage5 out/vrp_stage6 out/hoi_quy_stage7 --grid stage7 --new-args audit=2 2>&1 | tee out/log_hoi_quy_stage7.txt; exit ${PIPESTATUS[0]}
-      - name: Đo overhead (fixed-iteration xen kẽ ABBA, 5 lần lặp; fixed-time báo cáo)
-        run: python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead --reps 5 2>&1 | tee out/log_overhead.txt; exit ${PIPESTATUS[0]}
+      - name: Đo overhead (ABBA, 5 lần lặp; nếu KHÔNG ĐẠT thì đo lại đúng một lần 10 lần lặp và kết luận trên 15 lần gộp; giữ mọi log)
+        run: |
+          python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead --reps 5 2>&1 | tee out/log_overhead.txt
+          if [ "${PIPESTATUS[0]}" = 0 ]; then exit 0; fi
+          echo "Lần đo đầu KHÔNG ĐẠT: đo lại một lần (10 lần lặp), kết luận trên dữ liệu gộp"
+          python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead_gop --reps 10 --skip-ft --pool out/overhead/stage6_overhead.json 2>&1 | tee out/log_overhead_gop.txt
+          exit ${PIPESTATUS[0]}
       - name: Tạo bản ghim (scripts/stage6.py + kịch bản sinh lại) để commit — chỉ khi mọi bước trên đạt
         run: |
           sha=$(sha256sum out/vrp_stage6 | cut -d' ' -f1)
           python3 scripts/stage6.py pin "$sha"
-          for m in pilot production short; do python3 scripts/stage6.py check $m; done
+          for m in pilot short_pilot production short; do python3 scripts/stage6.py check $m; done
           for m in pilot production; do python3 scripts/stage7.py check $m; done
-          mkdir -p ghim && cp --parents scripts/stage6.py scenarios/stage6/* scenarios/stage6_short/* scenarios/stage6_pilot/* scenarios/stage7/* scenarios/stage7_pilot/* ghim/
+          mkdir -p ghim && cp --parents scripts/stage6.py scenarios/stage6/* scenarios/stage6_short/* scenarios/stage6_short_pilot/* scenarios/stage6_pilot/* scenarios/stage7/* scenarios/stage7_pilot/* ghim/
           git diff --stat > ghim/THAY_DOI.txt; git diff scripts/stage6.py >> ghim/THAY_DOI.txt
           (echo "vrp Stage 6: $sha"; rustc --version; nproc; grep -m1 "model name" /proc/cpuinfo; git rev-parse HEAD) | tee out/SHA256_stage6.txt ghim/SHA256_stage6.txt
       - uses: actions/upload-artifact@v4

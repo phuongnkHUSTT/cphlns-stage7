@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1-stage7.2 — 17/12/2026
+
+Theo nghiệm thu của đồng nghiệp (đặc tả Stage 7 v1.2). Thiết kế khoa học, thuật toán và `src/` không đổi.
+
+- Bất biến phân rã dùng chung `stage6.rejection_errors` cho S7-A và S7-C: `audit_rejected = rejected`; bộ đếm nguyên, không âm;
+  giá trị hữu hạn, không âm; bộ đếm phụ không vượt nhóm; `depot_profit` nhất quán với `depot_profitable`. 16 đột biến kiểm thử.
+- Sửa chú thích Bảng B2: mỗi đơn bị từ chối vĩnh viễn đúng một lần; "chèn được" = có vị trí chèn đơn lẻ; cột phụ đổi tên thành
+  "có lãi khi mọi xe rảnh tại kho".
+- Thêm chế độ `short_pilot` (36 lần, Short) cho S7-A.
+- `stage6_overhead.py --pool`: quy tắc đo lại gộp chốt trước; workflow `stage6 / check` tự áp dụng và giữ mọi log.
+
 ## v1.1-stage7.1 — 17/12/2026
 
 Stage 7 (đặc tả Stage 7 v1.1): đánh giá bổ sung cho bản thảo ASOC. Không đổi tìm kiếm, tham số hay checker.

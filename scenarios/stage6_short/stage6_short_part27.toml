@@ -1,6 +1,6 @@
-# Stage 6 v1.1 / S7-A (short) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
+# Stage 6 v1.2 / S7-A (short) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
 name = "stage6_short_part27"
-description = "Stage 6 v1.1 / S7-A short, V0-V2 (tau = 0.2 s), seeds 1-10"
+description = "Stage 6 v1.2 / S7-A short, V0-V2 (tau = 0.2 s), seeds 1-10"
 stage6_mode = "short"
 budget_mode = "fixed_time"
 time_limit = 0.2

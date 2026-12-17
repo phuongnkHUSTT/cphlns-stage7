@@ -75,7 +75,7 @@ def groups(mode):
 
 def text(mode, name, insts, sched, part_of, pin):
     M = MODES[mode]
-    L = [f"# Stage 7 v1.1 S7-C ({mode}) — sinh bởi scripts/stage7.py; KHÔNG sửa tay", f'name = "{name}"',
+    L = [f"# Stage 7 v1.2 S7-C ({mode}) — sinh bởi scripts/stage7.py; KHÔNG sửa tay", f'name = "{name}"',
          f'description = "Stage 7 S7-C {mode}: fleets REF/D-/T- x VF/MF/FF, DAOB std, audit=2, seeds {M["seeds"][0]}-{M["seeds"][-1]}"',
          f'stage7_mode = "{mode}"', 'budget_mode = "fixed_time"', f"time_limit = {stage5.TAU['std']}", f"seeds = {stage5.fmt(M['seeds'])}",
          'methods = ["alns"]', "keep_solutions = true", "jobs = 1", f'output_dir = "results/{name}"', f'expect_vrp_sha256 = "{pin}"',
@@ -180,31 +180,26 @@ def scenario_errors(sc):
     return errs
 
 
-REJ = ["plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec", "depot_infeasible"]
-
-
 def row_errors(sc, rows, ids):
-    """Mọi dòng S7-C: đúng chính sách, đội xe khớp tệp dữ liệu, đủ phân rã đơn bị từ chối (audit=2) và cộng đủ."""
+    """Mọi dòng S7-C: đúng chính sách, đội xe khớp tệp dữ liệu, phân rã đơn bị từ chối (audit=2) thoả mọi bất biến chung với S7-A
+    (stage6.rejection_errors: nguyên, không âm, cộng đủ, audit_rejected = rejected, bộ đếm phụ không vượt nhóm)."""
     errs = []
     fleet_of = {i["path"]: i.get("fleet") for i in sc["instances"]}
-    want_trucks = {"REF": 2, "D-": 2, "T-": 1}
-    want_drones = {"REF": 2, "D-": 1, "T-": 2}
+    want = {"REF": (2, 2), "D-": (2, 1), "T-": (1, 2)}
     for jid, r in zip(ids, rows):
         if r.get("status") != "ok":
             continue
+        if r.get("config") not in POLICY:
+            errs.append(f"{jid}: cấu hình {r.get('config')} không thuộc VF/MF/FF")
         try:
-            v = {k: float(r[k]) for k in ["audit", "audit_snapshots", "epochs", "audit_rejected", "audit_rej_exec_fail", "trucks", "drones"]
-                 + [f"audit_rej_{k}" for k in REJ]}
+            got = (float(r["trucks"]), float(r["drones"]))
         except (KeyError, TypeError, ValueError):
-            errs.append(f"{jid}: thiếu hoặc sai trường phân rã / đội xe (không coi là 0)")
-            continue
+            errs.append(f"{jid}: thiếu hoặc sai trường trucks / drones (không coi là 0)")
+            got = None
         f = fleet_of.get(r.get("instance"))
-        if f is None or (v["trucks"], v["drones"]) != (want_trucks[f], want_drones[f]):
-            errs.append(f"{jid}: đội xe {v['trucks']:g}T+{v['drones']:g}D không khớp biến thể {f}")
-        if int(v["audit"]) != AUDIT or v["audit_snapshots"] != v["epochs"] or v["audit_rej_exec_fail"] != 0:
-            errs.append(f"{jid}: phân rã đơn bị từ chối không hợp lệ")
-        if sum(v[f"audit_rej_{k}"] for k in REJ) != v["audit_rejected"]:
-            errs.append(f"{jid}: năm nhóm đơn bị từ chối không cộng đủ audit_rejected")
+        if got is not None and (f is None or got != want[f]):
+            errs.append(f"{jid}: đội xe {got[0]:g}T+{got[1]:g}D không khớp biến thể {f}")
+        errs += stage6.rejection_errors(jid, r)
     return errs
 
 

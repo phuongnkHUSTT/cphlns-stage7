@@ -1,8 +1,19 @@
-# Đặc tả Stage 7 v1.1: Đánh giá bổ sung cho bản thảo ASOC
+# Đặc tả Stage 7 v1.2: Đánh giá bổ sung cho bản thảo ASOC
 
-Ngày 17/12/2026. Bản này thay dự thảo v1.0. Mã đã viết và đã chạy thử cục bộ; gửi đồng nghiệp nghiệm thu **trước khi giao sinh viên chạy GitHub**.
+Ngày 17/12/2026. Bản này thay v1.1. Thiết kế khoa học giữ nguyên (đồng nghiệp đã đồng ý chốt); v1.2 chỉ sửa bộ nghiệm thu, câu chữ, thêm pilot Short và quy tắc đo lại overhead.
 
-## Thay đổi so với dự thảo v1.0
+## Thay đổi so với v1.1 (theo nhận xét của đồng nghiệp ngày 17/12)
+
+| Điểm | v1.1 | v1.2 |
+|---|---|---|
+| Bộ nghiệm thu phân rã | Năm nhóm cộng đủ `audit_rejected` | Thêm: `audit_rejected = rejected`; mọi bộ đếm nguyên, không âm; giá trị hữu hạn, không âm; bộ đếm phụ không vượt nhóm; 16 đột biến kiểm thử (Mục S7-B2) |
+| Đếm đơn bị từ chối | "Một đơn bị từ chối ở nhiều epoch được đếm ở mỗi epoch" (**sai**) | Mỗi đơn bị từ chối vĩnh viễn đúng một lần (`finalize_admissions`), nên được đếm đúng một lần |
+| Câu kết luận về đơn bị từ chối | Viết sẵn câu "không đơn nào chèn trực tiếp có lãi" | **Không chốt trước.** Chờ Bảng B2 chính thức. Phân biệt "không có vị trí chèn đơn lẻ" với "không tồn tại phương án phục vụ có lãi" |
+| Cột phụ của B2 | "có lãi nếu có xe dành riêng" (mơ hồ) | "có lãi khi mọi xe rảnh tại kho" (định nghĩa chính xác) |
+| Pilot | Standard 36, S7-C 18 | Thêm **pilot Short 36** (`short_pilot`), chỉ kiểm tra kỹ thuật |
+| Overhead | Ngưỡng 2 %, không có quy tắc đo lại | Quy tắc gộp chốt trước, giữ mọi log (Mục "Kiểm tra trước khi chạy") |
+
+## Thay đổi của v1.1 so với dự thảo v1.0
 
 | Điểm | v1.0 (dự thảo) | v1.1 |
 |---|---|---|
@@ -29,13 +40,14 @@ Lý do mở rộng: cô còn một tài khoản GitHub chưa dùng, nên không 
 | Mã | Nội dung | Lần chạy | Phút máy (ước tính) |
 |---|---|---|---|
 | check | Kiểm thử, 3 hồi quy, overhead, ghim | — | ~90 |
-| S7-A pilot | 6 pilot × 2 seed × 3 cấu hình | 36 | ~40 |
+| S7-A pilot | 6 pilot × 2 seed × 3 cấu hình, Standard | 36 | ~40 |
+| S7-A pilot Short | 6 pilot × 2 seed × 3 cấu hình, Short | 36 | ~12 |
 | S7-A Standard | 30 × 10 × 3 | 900 | ~950 |
 | S7-A Short | 30 × 10 × 3 | 900 | ~250 |
 | S7-B2 | Lấy từ S7-A (`audit=2`) | 0 | 0 |
 | S7-C pilot | C101, RC101 × seed 1 × 9 | 18 | ~20 |
 | S7-C | 30 × 10 × 9 | 2.700 | ~2.850 |
-| **Tổng** | | **4.554** | **~4.200** |
+| **Tổng** | | **4.590** | **~4.200** |
 
 ---
 
@@ -47,13 +59,13 @@ Lý do mở rộng: cô còn một tài khoản GitHub chưa dùng, nên không 
 |---|---|---|
 | Cấu hình | V0–V5 | **V0** ALNS-DAOB gốc; **V1** chèn tích hợp (Greedy/Regret, RRP-1, RIPP-1, ITSR-2); **V2** chèn cam kết trước (như V1 nhưng RIPP-2). Cả ba bật `audit=2` |
 | Ngân sách | Standard | **Standard** (kết quả chính) và **Short** τ = 0,2 s (kiểm tra độ vững; tham số ALNS đúng `DAOB_FF_short` của Stage 5) |
-| Số lần chạy | 1.800 | 900 Standard + 900 Short + 36 pilot |
+| Số lần chạy | 1.800 | 900 Standard + 900 Short + 36 pilot Standard + 36 pilot Short |
 | Kiểm định chính | V1–V2 | **Giữ nguyên**: Wilcoxon hai phía mức 0,05; TOST signed-rank biên ±0,3 %; Hodges–Lehmann, khoảng tin cậy 90 % chính xác; bốn trường hợp kết luận |
 | Kiểm định phụ | 4 phép, Holm | **V0–V1**: một phép Wilcoxon hai phía mức 0,05, kèm Hodges–Lehmann |
 | Đối chiếu V0–V5, V3, V4 | Có | Bỏ |
 | Short | — | Cùng các phép như Standard, báo cáo là **kiểm tra độ vững**; không thay kết luận của Standard |
 
-**Kiểm dòng kết quả (mới):** mỗi dòng phải có `audit = 2`, số trạng thái chụp = số epoch, `audit_rej_exec_fail = 0`, và năm nhóm đơn bị từ chối cộng đủ `audit_rejected`. Thiếu hoặc sai thì nghiệm thu không đạt.
+**Kiểm dòng kết quả:** mọi bất biến phân rã ở Mục S7-B2. Thiếu hoặc sai thì nghiệm thu không đạt.
 
 ## S7-B2. Phân rã đơn bị từ chối (mô tả, lấy từ S7-A)
 
@@ -61,19 +73,35 @@ Mỗi epoch, trên lời giải cuối của epoch (bản sao, trước khi ch�
 
 | Nhóm | Điều kiện |
 |---|---|
-| `plan_profitable` | Chèn được vào kế hoạch hiện tại, lợi nhuận chèn dương |
-| `plan_unprofitable` | Chèn được vào kế hoạch hiện tại, lợi nhuận chèn ≤ 0 |
+| `plan_profitable` | Có vị trí chèn đơn lẻ vào kế hoạch hiện tại, lợi nhuận chèn dương |
+| `plan_unprofitable` | Có vị trí chèn đơn lẻ vào kế hoạch hiện tại, lợi nhuận chèn ≤ 0 |
 | `blocked_by_plan` | Không chèn được vào kế hoạch, nhưng chèn được khi chỉ giữ **phần đang thực thi** |
 | `blocked_by_exec` | Không chèn được khi giữ phần đang thực thi, nhưng chèn được khi **mọi xe rảnh tại kho** |
 | `depot_infeasible` | Không chèn được kể cả khi mọi xe rảnh tại kho |
 
 "Phần đang thực thi" = các chuyến đã khởi hành, cộng phần còn lại của xe tải đang chạy với điểm dừng chưa phục vụ bị bỏ (xe vẫn nhận đơn mới trên đường). Chuyến drone đang bay giữ nguyên, không sửa.
 
-Với `blocked_by_plan` và `blocked_by_exec`, báo thêm tỉ lệ đơn **có lãi nếu có xe dành riêng** (lợi nhuận chèn dương ở trạng thái lỏng hơn). Một đơn bị từ chối ở nhiều epoch được đếm ở mỗi epoch.
+"Chèn được" nghĩa là có **vị trí chèn đơn lẻ** (chèn rẻ nhất một đơn vào trạng thái có sẵn, không xếp lại tuyến). Vì vậy "không có vị trí chèn đơn lẻ có lãi" **không** có nghĩa là "không tồn tại phương án phục vụ có lãi".
+
+Với mỗi nhóm, báo thêm số đơn **có lãi khi mọi xe rảnh tại kho**: lợi nhuận chèn đơn lẻ dương trên trạng thái mọi xe rảnh tại kho tại thời điểm quyết định. Đây là con số trên giấy, không cộng thành mức đạt được.
+
+**Đếm:** chỉ đơn mới của epoch mới bị từ chối; `finalize_admissions` chuyển đơn đó sang lớp Rejected vĩnh viễn. Mỗi đơn bị từ chối được đếm **đúng một lần**, nên tổng năm nhóm = `rejected` của lần chạy.
+
+**Bất biến nghiệm thu** (`stage6.rejection_errors`, dùng chung cho S7-A và S7-C):
+
+| Bất biến | Nội dung |
+|---|---|
+| Định dạng | Mọi bộ đếm có mặt, nguyên, không âm; giá trị và lợi nhuận hữu hạn, không âm. Thiếu không coi là 0 |
+| Chế độ | `audit = 2`; số trạng thái chụp = số epoch; `audit_rej_exec_fail = 0` |
+| Cộng đủ | Tổng năm nhóm = `audit_rejected` = `rejected` |
+| Bộ đếm phụ | `<nhóm>_depot_profitable` ≤ `<nhóm>`; `depot_infeasible_truck_ok` ≤ `depot_infeasible`; `depot_infeasible_depot_profitable` = 0 |
+| Nhất quán | `<nhóm>_depot_profit` = 0 khi và chỉ khi `<nhóm>_depot_profitable` = 0 |
+
+Kiểm thử đột biến: 16 dòng sai (mỗi dòng vi phạm một bất biến) đều phải bị bắt; thiếu bất kỳ trường nào cũng bị bắt. Đã kiểm thêm trên 54 lần chạy pilot cục bộ: mọi dòng thoả.
 
 **Báo cáo:** Bảng B2 cho V0, V1, V2, cả Standard và Short. Tỉ lệ tính theo từng instance (gộp seed) rồi lấy trung bình đều 30 instance.
 
-**Câu chữ trong bài (theo đồng nghiệp):** không viết "dư địa là tranh chấp năng lực, không phải thuật toán kém". Dùng câu thận trọng: không đơn bị từ chối nào chèn trực tiếp được với lợi nhuận dương; phần lớn có lợi nhuận chèn không dương hoặc bị ràng buộc bởi nguồn lực đang sử dụng.
+**Câu chữ trong bài:** **không chốt trước** câu kết luận. Câu kết luận chỉ viết sau khi có Bảng B2 chính thức, theo đúng số liệu, và phải dùng cách nói "không có vị trí chèn đơn lẻ …", không nói "không tồn tại phương án phục vụ có lãi". Không viết "dư địa là tranh chấp năng lực, không phải thuật toán kém". Số đo trên 12 instance calibration (tài liệu đối chiếu "xe rảnh") chỉ là số sơ bộ, không đưa vào bài.
 
 ---
 
@@ -127,7 +155,11 @@ Với `blocked_by_plan` và `blocked_by_exec`, báo thêm tỉ lệ đơn **có 
    - V0 ALNS-DAOB và V5 CP-HLNS, mặc định;
    - V0 và V5, bản mới bật `audit=2`;
    - ALNS-DAOB VF/MF/FF × đội xe REF/D−/T− (C101, RC101), bản mới bật `audit=2`.
-4. Overhead (ABBA, ngưỡng 2 %).
+4. Overhead (ABBA, ngưỡng 2 %), **quy tắc chốt trước**:
+   - Lần đo đầu: 5 lần lặp. Đạt nếu overhead tổng của cả V0 và V5 ≤ 2 %.
+   - Nếu không đạt: đo lại **đúng một lần**, 10 lần lặp, cùng runner (`--pool`). Kết luận tính trên **mọi cặp của hai lần gộp lại** (15 lần lặp), không chọn lần đo thuận lợi hơn.
+   - Lần gộp vẫn không đạt thì dừng, gửi log, không ghim.
+   - Giữ và báo cáo mọi log, cả lần không đạt. Số đo trên máy Claude cũng báo cáo đủ cả hai lần.
 5. Ghim SHA, sinh lại **mọi** kịch bản S7-A và S7-C, tạo artifact `stage6-ghim` để commit.
 
 ## Phân công tài khoản GitHub (đề xuất)
@@ -136,7 +168,7 @@ Mỗi thực nghiệm phải chạy trọn trong **một** repo (lệnh ghép ch
 
 | Tài khoản | Tháng 12 | Tháng 1 |
 |---|---|---|
-| Dương (Pro, còn khoảng $7 ≈ 1.150 phút; tháng 1 có $18 ≈ 3.000 phút) | check, S7-A pilot, S7-C pilot, S7-A Short | S7-A Standard |
+| Dương (Pro, còn khoảng $7 ≈ 1.150 phút; tháng 1 có $18 ≈ 3.000 phút) | check, ba pilot (S7-A Standard, S7-A Short, S7-C), S7-A Short | S7-A Standard |
 | Sinh viên thứ hai (Free, 2.000 phút/tháng với repo riêng tư) | S7-C phần 1–20 | S7-C phần 21–30 |
 
 Tài khoản thứ hai phải do chính sinh viên đó sở hữu và bấm chạy (điều khoản GitHub: mỗi người một tài khoản).
@@ -147,7 +179,8 @@ Tài khoản thứ hai phải do chính sinh viên đó sở hữu và bấm ch�
 |---|---|
 | `src/audit.rs`, `src/main.rs` | `audit=2`: chỉ phân rã đơn bị từ chối (nhẹ hơn khảo sát RC9.0 đầy đủ của `audit=1`) |
 | `scripts/run_scenario.py` | Khoá khối dùng `block_with` nếu có; kịch bản cũ không đổi (đã kiểm) |
-| `scripts/stage6.py`, `stage6_report.py`, `test_stage6.py` | S7-A: V0–V2, `audit=2`, ba chế độ; Bảng B2; ghim sinh lại cả kịch bản Stage 7 |
+| `scripts/stage6.py`, `stage6_report.py`, `test_stage6.py` | S7-A: V0–V2, `audit=2`, bốn chế độ (production, short, pilot, short_pilot); bất biến phân rã dùng chung; Bảng B2; ghim sinh lại cả kịch bản Stage 7 |
+| `scripts/stage6_overhead.py` | Thêm `--pool` (quy tắc đo lại gộp) |
 | `scripts/stage6_regress.py` | Thêm lưới `--grid stage7` |
 | `scripts/stage7_data.py` | Sinh và kiểm dữ liệu đội xe |
 | `scripts/stage7.py`, `stage7_report.py`, `test_stage7.py` | Kịch bản, kiểm dòng, Bảng E–H |
