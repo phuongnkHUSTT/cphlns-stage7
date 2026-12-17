@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1-stage7.1 — 17/12/2026
+
+Stage 7 (đặc tả Stage 7 v1.1): đánh giá bổ sung cho bản thảo ASOC. Không đổi tìm kiếm, tham số hay checker.
+
+- `audit=2`: chỉ phân rã đơn bị từ chối thành năm nhóm (`audit_rej_*`): chèn được vào kế hoạch (lợi nhuận dương / không dương),
+  bị kế hoạch chặn, bị phần đang thực thi chặn (giữ chuyến đã khởi hành và phần dư của xe tải đang chạy), không khả thi kể cả khi
+  xe rảnh tại kho. Chỉ đọc, ngoài hạn chót; quỹ đạo trùng từng bit với audit=0.
+- S7-A = Stage 6 v1.1: còn V0–V2, cả ba `audit=2`; chế độ `production` (Standard 900), `short` (Short 900, kiểm tra độ vững),
+  `pilot` (36). Báo cáo: kiểm định chính V1–V2 giữ nguyên, kiểm định phụ V0–V1 một phép, Bảng B2 phân rã.
+- S7-C: biến thể đội xe REF/D-/T- của 30 benchmark và 2 pilot (`scripts/stage7_data.py`, `dataset/stage7_fleet/`, chỉ đổi số xe
+  và instance_id); kịch bản `scenarios/stage7/` (2.700 lần) và `scenarios/stage7_pilot/` (18 lần); khối = (instance gốc, seed)
+  qua `block_with`; báo cáo `stage7_report.py` (họ H1 6 phép, họ H2 tương tác 2 phép, Holm); workflow `stage7`.
+- `stage6_regress.py --grid stage7`; `stage6.py pin` sinh lại kịch bản cả S7-A và S7-C.
+
 ## v1.1-rc9.0 — 16/12/2026
 
 RC9.0 (đặc tả RC9.0 v1.0): khảo sát cơ hội tái phân công cam kết trước khi viết heuristic RC9.1. Không đổi tìm kiếm.

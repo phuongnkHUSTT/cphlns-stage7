@@ -1,4 +1,4 @@
-# Chạy trên GitHub (v1.1-rc8)
+# Chạy trên GitHub (v1.1-rc8 … v1.1-stage7.1)
 
 ## Đưa mã lên (repo mới, không ghi đè repo rc7.1)
 
@@ -94,3 +94,35 @@ Actions → **rc9_audit** → Run workflow.
 | 2 | `run` | — | artifact `rc9-audit-final-…` (có `bang_rc9_audit.md` và quyết định) |
 
 Bước `run` chỉ dùng 12 instance calibration (72 lần chạy, khoảng 40–50 phút máy). Không chạm tập benchmark.
+
+## Stage 7 (v1.1): workflow `stage6` (S7-A) và `stage7` (S7-C)
+
+Thay mục Stage 6 ở trên (Stage 6 v1.0 không chạy production nữa). Một lần ghim dùng cho cả hai workflow.
+
+**Tài khoản của Dương:**
+
+| Bước | Workflow | Thí nghiệm | Chế độ | Ô khác | Kết quả cần gửi Claude |
+|---|---|---|---|---|---|
+| 1 | stage6 | `check` | (bỏ qua) | `frozen_rev` = `8c5cbde` | artifact `stage6-check-…` và `stage6-ghim-…` |
+| 2 | — | — | — | chép nội dung `stage6-ghim-…` vào repo (đè `scripts/stage6.py`, `scenarios/stage6*/`, `scenarios/stage7*/`), commit `[skip ci]`, đẩy lên | mã commit |
+| 3 | stage6 | `run` | `pilot` | `parts` = `all` | artifact `stage6_pilot-final-…` |
+| 4 | stage6 | `report` | `pilot` | `merge_runs` = run ID bước 3 | artifact `stage6_pilot-report-…` |
+| 5 | stage7 | `run` | `pilot` | `parts` = `all` | artifact `stage7_pilot-final-…` |
+| 6 | stage7 | `report` | `pilot` | `merge_runs` = run ID bước 5 | artifact `stage7_pilot-report-…` |
+| 7 | — | — | — | ký biên bản đóng băng Stage 7 trên commit bước 2; **từ đây không commit thêm gì** | — |
+| 8 | stage6 | `run` | `short` | `parts` = `all` | artifact `stage6_short-final-…` |
+| 9 | stage6 | `report` | `short` | `merge_runs` = run ID bước 8 | artifact `stage6_short-report-…` |
+| 10 | stage6 | `run` | `production` | `parts` = `1-15`, rồi `16-30` với `merge_runs` = run ID lần đầu (có thể sang tháng 1) | artifact `stage6-final-…` |
+| 11 | stage6 | `report` | `production` | `merge_runs` = run ID của lần có artifact final | artifact `stage6-report-…` |
+
+**Tài khoản thứ hai (do chính sinh viên đó sở hữu và bấm chạy):** đẩy **đúng commit bước 2** lên một repo riêng tư mới (`git push` cả lịch sử, không commit thêm).
+
+| Bước | Workflow | Thí nghiệm | Chế độ | Ô khác | Kết quả cần gửi Claude |
+|---|---|---|---|---|---|
+| C1 | stage7 | `run` | `production` | `parts` = `1-10` | — |
+| C2 | stage7 | `run` | `production` | `parts` = `11-20`, `merge_runs` = run ID C1 | — |
+| C3 | stage7 | `run` | `production` | `parts` = `21-30` (tháng 1), `merge_runs` = run ID C1,C2 | artifact `stage7-final-…` |
+| C4 | stage7 | `report` | `production` | `merge_runs` = run ID C3 | artifact `stage7-report-…` |
+
+Mỗi phần S7-C là một instance gốc (90 lần chạy, khoảng 95 phút). `stage7 / run` dừng ở preflight nếu bản dịch không trùng SHA đã
+ghim ở bước 1. Chạy lại khối và xử lý gián đoạn: như Stage 5.
