@@ -105,8 +105,11 @@ jobs:
         run: python3 scripts/stage6_regress.py out/vrp_stage5 out/vrp_stage6 out/hoi_quy_stage7 --grid stage7 --new-args audit=2 2>&1 | tee out/log_hoi_quy_stage7.txt; exit ${PIPESTATUS[0]}
       - name: Đo overhead (ABBA, 5 lần lặp; nếu KHÔNG ĐẠT thì đo lại đúng một lần 10 lần lặp và kết luận trên 15 lần gộp; giữ mọi log)
         run: |
-          python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead --reps 5 2>&1 | tee out/log_overhead.txt
-          if [ "${PIPESTATUS[0]}" = 0 ]; then exit 0; fi
+          # Shell của bước là bash -eo pipefail: pipeline lần đầu phải nằm trong điều kiện if, để lần KHÔNG ĐẠT không làm dừng bước
+          # trước nhánh đo lại (pipefail trả mã của python khi tee thành công).
+          if python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead --reps 5 2>&1 | tee out/log_overhead.txt; then
+            exit 0
+          fi
           echo "Lần đo đầu KHÔNG ĐẠT: đo lại một lần (10 lần lặp), kết luận trên dữ liệu gộp"
           python3 scripts/stage6_overhead.py out/vrp_stage5 out/vrp_stage6 out/overhead_gop --reps 10 --skip-ft --pool out/overhead/stage6_overhead.json 2>&1 | tee out/log_overhead_gop.txt
           exit ${PIPESTATUS[0]}

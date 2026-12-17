@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.1-stage7.2 — 17/12/2026
+## v1.1-stage7.2 — 17/12/2026 (sửa 1: workflow overhead chạy được nhánh đo lại dưới bash -eo pipefail)
 
 Theo nghiệm thu của đồng nghiệp (đặc tả Stage 7 v1.2). Thiết kế khoa học, thuật toán và `src/` không đổi.
 
