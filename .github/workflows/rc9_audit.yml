@@ -59,7 +59,8 @@ jobs:
       - name: Kiểm thử đầy đủ (Rust debug + release, script rc3, rc8, Stage 5, Stage 6, RC9.0, checker)
         run: make test 2>&1 | tee out/log_kiem_thu.txt; exit ${PIPESTATUS[0]}
       - name: Kiểm thử khảo sát (Rust)
-        run: cargo test --release --locked audit:: -- --nocapture 2>&1 | tee out/log_kiem_thu_audit.txt; exit ${PIPESTATUS[0]}
+        run: |
+          cargo test --release --locked audit:: -- --nocapture 2>&1 | tee out/log_kiem_thu_audit.txt; exit ${PIPESTATUS[0]}
       - name: Hồi quy audit=0 so với bản đóng băng (V0, V5; trùng từng bit)
         run: python3 scripts/stage6_regress.py out/vrp_stage5 out/vrp_rc9 out/hoi_quy_audit0 2>&1 | tee out/log_hoi_quy_audit0.txt; exit ${PIPESTATUS[0]}
       - name: Hồi quy audit=1 so với bản đóng băng (khảo sát không đổi quỹ đạo; trùng từng bit)

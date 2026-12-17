@@ -25,9 +25,9 @@ on:
         type: choice
         options: [pilot, short_pilot, production, short]
       frozen_rev:
-        description: "check: commit của bản Stage 5 đóng băng (repo sinh viên: 8c5cbde)"
+        description: "check: commit Stage 5 đóng băng (repo phuongnkHUSTT/cphlns-stage7: c263c1e = bản sao cây nguồn 8c5cbde; repo Dương: 8c5cbde)"
         required: false
-        default: "8c5cbde"
+        default: "c263c1e"
       parts:
         description: "run: phần cần chạy: all | a-b | a,b,c"
         required: false
