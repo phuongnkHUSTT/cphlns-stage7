@@ -1,0 +1,10 @@
+order,block,instance,seed,budget,offset,position,config,method,job_id
+9,1,dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800.json,1,1.0,4,0,MF,alns,MF__RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800__alns__s1
+10,1,dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800.json,1,1.0,4,1,MF,alns,MF__RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800__alns__s1
+11,1,dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,4,2,FF,alns,FF__RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+12,1,dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800.json,1,1.0,4,3,FF,alns,FF__RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800__alns__s1
+13,1,dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800.json,1,1.0,4,4,FF,alns,FF__RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800__alns__s1
+14,1,dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,4,5,VF,alns,VF__RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1
+15,1,dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800.json,1,1.0,4,6,VF,alns,VF__RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800__alns__s1
+16,1,dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800.json,1,1.0,4,7,VF,alns,VF__RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800__alns__s1
+17,1,dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json,1,1.0,4,8,MF,alns,MF__RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800__alns__s1

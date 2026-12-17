@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
-"""Stage 6: bảng kết quả phân tích cơ chế (đặc tả Stage 6 v1.0, Mục 5–6), viết và kiểm thử TRƯỚC khi chạy tập benchmark.
+"""Stage 6 v1.1 = S7-A (+ S7-B2) của Stage 7: bảng kết quả (đặc tả Stage 7 v1.1, Mục 4–5), viết và kiểm thử TRƯỚC khi chạy.
 
 Dùng:  python3 scripts/stage6_report.py <thư_mục_kết_quả_đã_ghép> [tệp_ra.md]
 
-Chế độ (production/pilot) đọc từ `stage6_mode` trong scenario.toml lưu cùng kết quả; không có tuỳ chọn ép chế độ.
-  - Thư mục phải PASS verify_results.py với đúng kịch bản (scenarios/stage6/ hoặc scenarios/stage6_pilot/).
-  - production: đúng 30 instance benchmark, seed 1–10, 6 cấu hình, 1.800 lần chạy, cùng một commit = commit đang lập bảng (không
-    sửa đổi), scipy 1.14.1. pilot: mọi tiêu đề gắn nhãn "PILOT — KIỂM TRA KỸ THUẬT, KHÔNG PHẢI KẾT QUẢ".
-Thống kê (chốt trước khi chạy; đặc tả Mục 5):
-  - Đơn vị: trung bình 10 seed của từng instance (n = 30). d_i = (P̄_A,i − P̄_B,i) / P̄_B,i, A là cấu hình gần ALNS-DAOB hơn
-    (d > 0: A tốt hơn). P̄_B,i phải dương ở mọi instance (không thì dừng).
+Chế độ (production/short/pilot) đọc từ `stage6_mode` trong scenario.toml lưu cùng kết quả; không có tuỳ chọn ép chế độ.
+  - Thư mục phải PASS verify_results.py với đúng kịch bản của chế độ.
+  - production (Standard) và short (Short): đúng 30 instance benchmark, seed 1–10, 3 cấu hình, 900 lần chạy, cùng một commit =
+    commit đang lập bảng (không sửa đổi), scipy 1.14.1. production là kết quả chính; short được gắn nhãn KIỂM TRA ĐỘ VỮNG.
+    pilot: mọi tiêu đề gắn nhãn "PILOT — KIỂM TRA KỸ THUẬT, KHÔNG PHẢI KẾT QUẢ".
+Thống kê (chốt trước khi chạy):
+  - Đơn vị: trung bình 10 seed của từng instance (n = 30). d_i = (P̄_A,i − P̄_B,i) / P̄_B,i (d > 0: A tốt hơn). P̄_B,i > 0.
   - Kiểm định chính (một phép, mức 0,05, không hiệu chỉnh): V1 vs V2, Wilcoxon signed-rank hai phía (zero_method="wilcox") và
-    TOST với biên ±0,3 % gồm hai kiểm định signed-rank một phía trên d − 0,003 (H1: θ < 0,003) và d + 0,003 (H1: θ > −0,003),
-    mỗi phía mức 0,05; p_TOST = max của hai p. Tham số được kiểm định là trung vị giả (pseudo-median) θ của phân phối d; ước
-    lượng Hodges–Lehmann (trung vị các trung bình Walsh) kèm khoảng tin cậy 90 % chính xác theo phân phối signed-rank.
-    Bốn trường hợp kết luận (Mục 5.4).
-  - Bốn phép so sánh liền kề còn lại (V0–V1, V2–V3, V3–V4, V4–V5): Wilcoxon hai phía, Holm trong họ 4.
-  - V0 vs V5: đối chiếu với H-A của Stage 5, mô tả, không thuộc họ kiểm định.
+    TOST biên ±0,3 % (hai signed-rank một phía); Hodges–Lehmann với KTC 90 % chính xác; bốn trường hợp kết luận chốt trước.
+  - Kiểm định phụ (một phép, mức 0,05, không thuộc họ của kiểm định chính): V0 vs V1, Wilcoxon hai phía.
+  - Bảng B2 (S7-B2, mô tả): phân rã đơn bị từ chối thành năm nhóm cho từng cấu hình (audit=2).
   - Phụ lục: cùng các phép trên Δ tuyệt đối (độ nhạy).
 """
 import contextlib
@@ -41,14 +38,14 @@ SCIPY_PIN = s5r.SCIPY_PIN
 MARGIN = 0.003  # ±0,3 % (đặc tả Mục 5.3): khoảng 1/5 chênh lệch H-A quan sát ở Stage 5 (+1,62 %), chốt trước Stage 6
 ALPHA = 0.05
 PILOT = "PILOT — KIỂM TRA KỸ THUẬT, KHÔNG PHẢI KẾT QUẢ"
-NAME = {"V0_DAOB": "V0 ALNS-DAOB", "V1_INTEGRATED": "V1 Chèn tích hợp", "V2_COMMIT_FIRST": "V2 Chèn cam kết trước",
-        "V3_GREEDY_PAR": "V3 Greedy/Regret → PAR", "V4_RULES_PAR": "V4 R1/R2/R3 → PAR", "V5_CPHLNS": "V5 CP-HLNS"}
+ROBUST = "KIỂM TRA ĐỘ VỮNG (ngân sách Short, τ = 0,2 s/epoch)"
+NAME = {"V0_DAOB": "V0 ALNS-DAOB", "V1_INTEGRATED": "V1 Chèn tích hợp", "V2_COMMIT_FIRST": "V2 Chèn cam kết trước"}
 PRIMARY = ("V1_INTEGRATED", "V2_COMMIT_FIRST", "Chèn tích hợp hay chèn cam kết trước (cùng Greedy/Regret, RRP-1, ITSR-2)")
-SECONDARY = [("V0_DAOB", "V1_INTEGRATED", "DAOB so với chính sách cố định RRP-1/RIPP-1/ITSR-2"),
-             ("V2_COMMIT_FIRST", "V3_GREEDY_PAR", "Greedy/Regret hay PAR nhận đơn mới"),
-             ("V3_GREEDY_PAR", "V4_RULES_PAR", "Bộ toán tử khôi phục cam kết: Greedy/Regret hay R1/R2/R3"),
-             ("V4_RULES_PAR", "V5_CPHLNS", "Khác biệt kiến trúc còn lại (bộ phá huỷ, cách chọn toán tử, JCAR)")]
-REFERENCE = ("V0_DAOB", "V5_CPHLNS", "Hai thuật toán gốc (đối chiếu H-A của Stage 5)")
+SECONDARY = ("V0_DAOB", "V1_INTEGRATED", "DAOB so với chính sách cố định RRP-1/RIPP-1/ITSR-2")
+REJ = ["plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec", "depot_infeasible"]
+REJ_NAME = {"plan_profitable": "chèn được vào kế hoạch, lợi nhuận dương", "plan_unprofitable": "chèn được vào kế hoạch, lợi nhuận ≤ 0",
+            "blocked_by_plan": "bị kế hoạch hiện tại chặn", "blocked_by_exec": "bị phần đang thực thi chặn",
+            "depot_infeasible": "không khả thi kể cả khi xe rảnh tại kho"}
 CASES = {
     (True, False): "Khác biệt có ý nghĩa thống kê; CHƯA chứng minh được khác biệt có ý nghĩa thực tiễn (không loại trừ được |θ| < 0,3 %)",
     (True, True): "Khác biệt có ý nghĩa thống kê nhưng nằm trong biên tương đương: không đáng kể về thực tiễn",
@@ -161,7 +158,7 @@ def same_commit(rows, mode, head=None):
     if len(revs) != 1 or None in revs or "" in revs:
         raise ReportError(f"các lần chạy không cùng một commit: {sorted(map(str, revs))}")
     rev = next(iter(revs))
-    if mode == "production":
+    if mode != "pilot":
         if head is None:
             head = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=rs.ROOT, capture_output=True, text=True).stdout.strip()
             if subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=rs.ROOT, capture_output=True, text=True).stdout.strip():
@@ -197,11 +194,33 @@ def pct(x):
     return f"{100 * x:+.3f}%"
 
 
+def rej_rows(T, labels, insts, name):
+    """Bảng phân rã đơn bị từ chối (S7-B2). Tỉ lệ = tổng theo nhóm / tổng đơn bị từ chối, tính trên từng instance (gộp seed) rồi
+    lấy trung bình đều 30 instance; instance không có đơn bị từ chối bị bỏ khỏi trung bình tỉ lệ (ghi số instance dùng)."""
+    L = ["| Cấu hình | Đơn bị từ chối / lần chạy | " + " | ".join(f"{k} ({REJ_NAME[k]})" for k in REJ)
+         + " | trong đó lợi nhuận dương nếu xe được dành riêng: bị kế hoạch chặn / bị thực thi chặn | Số instance dùng |",
+         "|---" * (len(REJ) + 4) + "|"]
+    for lab in labels:
+        rr = [r for i in insts for r in T[lab][i]]
+        per = []
+        for i in insts:
+            tot = sum(num(r, "audit_rejected") for r in T[lab][i])
+            if tot > 0:
+                per.append({k: sum(num(r, f"audit_rej_{k}") for r in T[lab][i]) / tot for k in REJ + ["blocked_by_plan_depot_profitable",
+                                                                                                         "blocked_by_exec_depot_profitable"]})
+        share = {k: (st.mean(p[k] for p in per) if per else float("nan")) for k in REJ + ["blocked_by_plan_depot_profitable",
+                                                                                          "blocked_by_exec_depot_profitable"]}
+        L.append(f"| {name(lab)} | {st.mean(num(r, 'audit_rejected') for r in rr):.2f} | "
+                 + " | ".join(f"{100 * share[k]:.1f}%" for k in REJ)
+                 + f" | {100 * share['blocked_by_plan_depot_profitable']:.1f}% / {100 * share['blocked_by_exec_depot_profitable']:.1f}% | {len(per)} |")
+    return L
+
+
 def main(res_dir, out=None, verify=True, head=None):
     mode = mode_of(res_dir)
     M = stage6.MODES[mode]
     import scipy
-    if mode == "production" and scipy.__version__ != SCIPY_PIN:
+    if mode != "pilot" and scipy.__version__ != SCIPY_PIN:
         raise ReportError(f"bảng chính thức cần scipy {SCIPY_PIN} (đang có {scipy.__version__}); dùng workflow stage6 (report)")
     rows = load(res_dir, os.path.join(rs.ROOT, M["dir"], f"{M['prefix']}.toml"), verify)
     if len(rows) != M["runs"]:
@@ -210,7 +229,7 @@ def main(res_dir, out=None, verify=True, head=None):
     want = sorted(i["path"] for i in stage6.check_data(mode))
     T = table(rows)
     if sorted(T) != sorted(stage6.LABELS):
-        raise ReportError(f"cấu hình {sorted(T)} khác V0–V5")
+        raise ReportError(f"cấu hình {sorted(T)} khác V0–V2")
     insts = sorted(T["V0_DAOB"])
     if insts != want:
         raise ReportError(f"tập instance khác tập {mode} của manifest gốc")
@@ -220,9 +239,10 @@ def main(res_dir, out=None, verify=True, head=None):
         for i, rr in cells.items():
             if sorted(int(r["seed"]) for r in rr) != M["seeds"]:
                 raise ReportError(f"{lab}/{short_name(i)}: seed {sorted(int(r['seed']) for r in rr)} khác {M['seeds']}")
-    tag = f" [{PILOT}]" if mode == "pilot" else ""
+    tag = {"pilot": f" [{PILOT}]", "short": f" [{ROBUST}]"}.get(mode, "")
     ns = len(M["seeds"])
-    L = [f"# Stage 6: {'KẾT QUẢ CHÍNH THỨC' if mode == 'production' else PILOT} — phân tích cơ chế tái thiết", ""]
+    head_ = {"production": "KẾT QUẢ CHÍNH THỨC (Standard)", "short": ROBUST, "pilot": PILOT}[mode]
+    L = [f"# Stage 7 / S7-A: {head_} — chèn tích hợp và chèn cam kết trước", ""]
     if mode == "pilot":
         L += [f"> **{PILOT}.** {len(insts)} instance pilot × {ns} seed ({len(rows)} lần chạy). Chỉ dùng để kiểm tra quy trình và bộ đếm; "
               "không dùng để chọn hay chỉnh bất cứ gì, không trích dẫn.", ""]
@@ -230,9 +250,8 @@ def main(res_dir, out=None, verify=True, head=None):
           f"checker {stage6.FROZEN_CHECKER[:12]}… (đã nghiệm thu); scipy {scipy.__version__}"
           + ("" if scipy.__version__ == SCIPY_PIN else f" (KHÁC bản ghim {SCIPY_PIN})") + ".",
           f"Đơn vị: trung bình {ns} seed mỗi instance (n = {len(insts)}). d = (P̄_A − P̄_B)/P̄_B, A là cấu hình gần ALNS-DAOB hơn "
-          "(d > 0: A tốt hơn). Stage 6 là phân tích cơ chế hậu kiểm: không chọn lại thuật toán, không đổi kết luận Stage 5.",
-          "Chuỗi so sánh đánh giá tác động CÓ ĐIỀU KIỆN theo từng cấu hình; không diễn giải các chênh lệch là đóng góp độc lập, phổ quát "
-          "của từng thành phần (các thành phần có thể tương tác).", ""]
+          "(d > 0: A tốt hơn). S7-A là phân tích cơ chế hậu kiểm: không chọn lại thuật toán, không đổi kết luận Stage 5.",
+          "Các so sánh đánh giá tác động CÓ ĐIỀU KIỆN theo cấu hình; không diễn giải là đóng góp độc lập, phổ quát của từng thành phần.", ""]
 
     # Bảng A
     L += [f"## Bảng A. Chất lượng lời giải{tag}", "",
@@ -246,10 +265,10 @@ def main(res_dir, out=None, verify=True, head=None):
     # Bảng B
     L += ["", f"## Bảng B. Hành vi tìm kiếm (trung bình theo lần chạy){tag}", "",
           "Định nghĩa (đặc tả Mục 6): *gỡ / lần tái thiết* = số yêu cầu bị gỡ / số lần gọi sửa chữa; *tái thiết thành công* = mọi cam kết "
-          "bị gỡ được khôi phục (V3, V4, V5 tính cả PAR); *đơn mới / lần thành công* = số đơn mới được xếp thêm trong tái thiết (trước "
+          "bị gỡ được khôi phục; *đơn mới / lần thành công* = số đơn mới được xếp thêm trong tái thiết (trước "
           "`local_improve`); *chèn đơn mới trước cam kết* = số lần sửa chữa chèn một đơn mới khi còn cam kết chưa khôi phục, trên một lần "
           "gọi sửa chữa; *best mới* = ứng viên tạo lời giải tốt nhất mới / vòng tìm kiếm; *thời gian tái thiết* = sửa chữa (+ PAR) mỗi lần "
-          "gọi. V5 tính cả vòng JCAR ở vòng tìm kiếm và best mới.", "",
+          "gọi.", "",
           "| Cấu hình | Gỡ / lần tái thiết | Tái thiết thành công | Đơn mới / lần thành công | Chèn đơn mới trước cam kết / lần "
           "| Best mới / vòng | Vòng / epoch | Thời gian tái thiết (ms) |", "|---|---|---|---|---|---|---|---|"]
     for lab in stage6.LABELS:
@@ -258,20 +277,18 @@ def main(res_dir, out=None, verify=True, head=None):
         L.append(f"| {NAME[lab]} | {rate(rr, 'nb_removed', 'repair_attempts'):.2f} | {100 * rate(rr, 's6_reconstructions', 'repair_attempts'):.1f}% "
                  f"| {rate(rr, 's6_new_admitted', 's6_reconstructions'):.3f} | {rate(rr, 's6_new_before_com', 'repair_attempts'):.3f} "
                  f"| {100 * rate(rr, 'new_best_candidates', 'search_iterations'):.2f}% | {rate(rr, 'iterations', 'epochs'):,.0f} | {ms:.3f} |")
-    v4 = [r for cells in T["V4_RULES_PAR"].values() for r in cells]
-    calls = [0.0, 0.0, 0.0]
-    for r in v4:
-        for k, x in enumerate(str(r.get("s6_rule_calls", "[0,0,0]")).strip("[]").split(",")):
-            calls[k] += float(x)
-    tot = sum(calls) or 1.0
-    L += ["", f"V4: tỉ lệ gọi R1 / R2 / R3 = {calls[0] / tot:.3f} / {calls[1] / tot:.3f} / {calls[2] / tot:.3f}."]
+    L += ["", f"## Bảng B2. Phân rã đơn bị từ chối (S7-B2, mô tả){tag}", "",
+          "Mỗi epoch, trên lời giải cuối của epoch (trước khi chốt nhận đơn), mỗi đơn bị từ chối được xếp vào đúng một nhóm theo thứ tự: "
+          "chèn được vào kế hoạch hiện tại (lợi nhuận dương / không dương); nếu không, chèn được khi chỉ giữ phần đang thực thi (chuyến đã "
+          "khởi hành, phần còn lại của xe tải đang chạy với điểm dừng chưa phục vụ được bỏ) thì là *bị kế hoạch chặn*; nếu không, chèn được "
+          "khi mọi xe rảnh tại kho thì là *bị thực thi chặn*; còn lại là *không khả thi kể cả khi xe rảnh tại kho*. Một đơn bị từ chối ở "
+          "nhiều epoch được đếm ở mỗi epoch. Phép phân rã chỉ đọc, chạy ngoài hạn chót, không đổi quỹ đạo.", ""]
+    L += rej_rows(T, stage6.LABELS, insts, lambda x: NAME[x])
 
     # Kiểm định
     prim = compare(T, PRIMARY[0], PRIMARY[1], insts)
     p_t, p_lo, p_hi = tost(prim["d"])
-    sec = [compare(T, a, b, insts) for a, b, _ in SECONDARY]
-    adj = holm([c["p"] for c in sec])
-    ref = compare(T, REFERENCE[0], REFERENCE[1], insts)
+    sec = compare(T, SECONDARY[0], SECONDARY[1], insts)
     L += ["", f"## Bảng C. Kiểm định chính: {NAME[PRIMARY[0]]} so với {NAME[PRIMARY[1]]}{tag}", "",
           f"Câu hỏi: {PRIMARY[2]}. Một phép kiểm định, mức 0,05, không hiệu chỉnh; biên tương đương ±{100 * MARGIN:.1f} %.", "",
           "| Số đo | Giá trị |", "|---|---|",
@@ -282,24 +299,20 @@ def main(res_dir, out=None, verify=True, head=None):
           f"| TOST: p phía dưới (H0 θ ≤ −0,3 %) / phía trên (H0 θ ≥ +0,3 %) | {p_lo:.4f} / {p_hi:.4f} |",
           f"| p_TOST | {p_t:.4f} |", "",
           f"**Kết luận (trường hợp đã chốt trước): {classify(prim['p'], p_t)}.**"]
-    L += ["", f"## Bảng D. Các phép so sánh liền kề còn lại (Holm, họ 4) và đối chiếu{tag}", "",
-          "| So sánh | Câu hỏi | d TB | d trung vị | HL θ̂ (KTC 90 %) | Thắng/hoà/thua | p | p (Holm) |", "|---|---|---|---|---|---|---|---|"]
-    for (a, b, q), c, pa in zip(SECONDARY, sec, adj):
-        L.append(f"| {NAME[a]} vs {NAME[b]} | {q} | {pct(c['delta'])} | {pct(c['median'])} | {pct(c['hl'])} ({pct(c['ci'][0])} … "
-                 f"{pct(c['ci'][1])}) | {c['w']}/{c['t']}/{c['l']} | {c['p']:.4f} | {pa:.4f} |")
-    L.append(f"| {NAME[REFERENCE[0]]} vs {NAME[REFERENCE[1]]} | {REFERENCE[2]} | {pct(ref['delta'])} | {pct(ref['median'])} | "
-             f"{pct(ref['hl'])} ({pct(ref['ci'][0])} … {pct(ref['ci'][1])}) | {ref['w']}/{ref['t']}/{ref['l']} | {ref['p']:.4f} | — (mô tả) |")
-    L += ["", "Lưu ý diễn giải (đặc tả Mục 5.5): một bước không có ý nghĩa thống kê hay tương đương trong ±0,3 % chỉ cho biết riêng bước đó "
-          "không giải thích được phần lớn ưu thế; nhiều bước nhỏ vẫn có thể cộng lại thành ưu thế tổng thể."]
+    L += ["", f"## Bảng D. Kiểm định phụ: {NAME[SECONDARY[0]]} so với {NAME[SECONDARY[1]]}{tag}", "",
+          f"Câu hỏi: {SECONDARY[2]}. Một phép, mức 0,05, không thuộc họ của kiểm định chính.", "",
+          "| d TB | d trung vị | HL θ̂ (KTC 90 %) | Thắng/hoà/thua | p |", "|---|---|---|---|---|",
+          f"| {pct(sec['delta'])} | {pct(sec['median'])} | {pct(sec['hl'])} ({pct(sec['ci'][0])} … {pct(sec['ci'][1])}) "
+          f"| {sec['w']}/{sec['t']}/{sec['l']} | {sec['p']:.4f} |"]
+    if mode == "short":
+        L += ["", "Ngân sách Short là kiểm tra độ vững: báo cáo cùng các phép, KHÔNG thay kết luận của bộ Standard."]
 
     # Phụ lục A: độ nhạy
     L += ["", f"## Phụ lục A. Độ nhạy: Wilcoxon trên Δ tuyệt đối{tag}", "",
-          "| So sánh | Δ TB | Δ trung vị | p | p (Holm, họ 4) |", "|---|---|---|---|---|"]
-    pa_ = compare(T, PRIMARY[0], PRIMARY[1], insts, absolute=True)
-    L.append(f"| {NAME[PRIMARY[0]]} vs {NAME[PRIMARY[1]]} (chính) | {pa_['delta']:+,.1f} | {pa_['median']:+,.1f} | {pa_['p']:.4f} | — |")
-    sa_ = [compare(T, a, b, insts, absolute=True) for a, b, _ in SECONDARY]
-    for (a, b, _), c, pa in zip(SECONDARY, sa_, holm([c["p"] for c in sa_])):
-        L.append(f"| {NAME[a]} vs {NAME[b]} | {c['delta']:+,.1f} | {c['median']:+,.1f} | {c['p']:.4f} | {pa:.4f} |")
+          "| So sánh | Δ TB | Δ trung vị | p |", "|---|---|---|---|"]
+    for (a, b, *_), kind in ((PRIMARY, "chính"), (SECONDARY, "phụ")):
+        c = compare(T, a, b, insts, absolute=True)
+        L.append(f"| {NAME[a]} vs {NAME[b]} ({kind}) | {c['delta']:+,.1f} | {c['median']:+,.1f} | {c['p']:.4f} |")
 
     # Phụ lục B: từng instance
     L += ["", f"## Phụ lục B. Lợi nhuận từng instance (trung bình ± độ lệch chuẩn qua {ns} seed){tag}", "",

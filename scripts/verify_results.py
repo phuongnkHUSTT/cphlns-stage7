@@ -104,6 +104,13 @@ def main(scenario, out_dir):
                 errors.append(f"{jid}: khảo sát có lời giải giả định không hợp lệ ({r.get('audit_invalid')}) hoặc lệch dự đoán ({r.get('audit_pred_mismatch')})")
             if str(r.get("audit_snapshots")) != str(r.get("epochs")):
                 errors.append(f"{jid}: số trạng thái chụp {r.get('audit_snapshots')} khác số lần họp {r.get('epochs')}")
+    if sc.get("stage7_mode"):
+        import stage7  # noqa: E402  (Stage 7 S7-C: kịch bản trùng bản chuẩn, đã ghim bản dịch; đội xe đúng; phân rã đủ)
+        errors += stage7.scenario_errors(sc)
+        kept = os.path.join(out_dir, "scenario.toml")
+        if not os.path.exists(kept) or open(kept, "rb").read() != stage7.canonical(sc["stage7_mode"]).get(f"{sc['name']}.toml"):
+            errors.append("scenario.toml lưu cùng kết quả không trùng kịch bản chuẩn")
+        errors += stage7.row_errors(sc, rows, ids)
     if sc.get("stage6_mode"):
         import stage6  # noqa: E402  (Stage 6 v1.0: kịch bản trùng bản chuẩn, đã ghim bản dịch; đủ bộ đếm cơ chế ở mọi dòng)
         errors += stage6.scenario_errors(sc)

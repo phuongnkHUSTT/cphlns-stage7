@@ -1,0 +1,76 @@
+# Stage 7 v1.1 S7-C (production) — sinh bởi scripts/stage7.py; KHÔNG sửa tay
+name = "stage7_part15"
+description = "Stage 7 S7-C production: fleets REF/D-/T- x VF/MF/FF, DAOB std, audit=2, seeds 1-10"
+stage7_mode = "production"
+budget_mode = "fixed_time"
+time_limit = 1.0
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+methods = ["alns"]
+keep_solutions = true
+jobs = 1
+output_dir = "results/stage7_part15"
+expect_vrp_sha256 = "CHUA_GHIM"
+expect_checker_sha256 = "b332aca659645313b10d19d9d5b183272e800e9edac6145fd59cee2604612d7c"
+schedule = "scenarios/stage7/stage7_part15_schedule.csv"
+part_of = "stage7"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "VF"
+alns_branch = 0
+policy = 2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+audit = 2
+
+[[configs]]
+label = "MF"
+alns_branch = 0
+policy = 1
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+audit = 2
+
+[[configs]]
+label = "FF"
+alns_branch = 0
+policy = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+audit = 2
+
+[[instances]]
+path = "dataset/solomon_v3/benchmark/R108_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "568043d10a7831e685cfc499fcbfe6113878c73ecf473146b2d2377dd9860f73"
+fleet = "REF"
+
+[[instances]]
+path = "dataset/stage7_fleet/benchmark/R108_s1_d60_P1_t2_d1_e300_c0.4_L1800.json"
+sha256 = "918b0a5f3bf8fcb22f71a3c075d6bffbdce2c3cb97680547057f6a723af36d1a"
+fleet = "D-"
+block_with = "dataset/solomon_v3/benchmark/R108_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+
+[[instances]]
+path = "dataset/stage7_fleet/benchmark/R108_s1_d60_P1_t1_d2_e300_c0.4_L1800.json"
+sha256 = "d08fe21b9c6e46a41df6057c3f08e4546d618da8d0d2b451915ae5645a516246"
+fleet = "T-"
+block_with = "dataset/solomon_v3/benchmark/R108_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"

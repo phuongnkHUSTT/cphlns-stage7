@@ -18,6 +18,8 @@ test: build
 	python3 scripts/test_stage5.py
 	python3 scripts/test_stage6.py
 	python3 scripts/test_rc9_audit.py
+	python3 scripts/test_stage7.py
+	python3 scripts/stage7_data.py check
 	cargo test --locked
 	cargo test --release --locked
 	target/release/vrp --run dataset/Benchmark/50.20.3_r0.json method=full seed=1 iters=100 out=/tmp/_vrp_test_sol.json > /dev/null

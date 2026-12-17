@@ -156,9 +156,11 @@ def job_grid(sc):
 
 
 def block_key(sc, cfg, inst, seed):
-    """rc8: khối = (instance, seed, ngân sách). Ngân sách lấy từ cấu hình, không có thì từ kịch bản."""
+    """rc8: khối = (instance, seed, ngân sách). Ngân sách lấy từ cấu hình, không có thì từ kịch bản.
+    Stage 7: instance khai `block_with = "<path instance gốc>"` (biến thể đội xe của cùng instance gốc) thì vào chung khối với
+    instance gốc, để mọi tổ hợp (đội xe, chính sách) của một (instance gốc, seed) chạy liền nhau trên cùng runner."""
     budget = cfg.get("time_limit", sc.get("time_limit")) if sc["budget_mode"] == "fixed_time" else cfg.get("max_iterations", sc.get("max_iterations"))
-    return (inst["path"], int(seed), str(budget))
+    return (inst.get("block_with", inst["path"]), int(seed), str(budget))
 
 
 def load_schedule(sc, grid):
@@ -211,6 +213,11 @@ def check_preconditions(sc, args):
         errs = rc9_audit.scenario_errors(sc)
         if errs:
             die("kịch bản RC9.0 không hợp lệ:\n  " + "\n  ".join(errs))
+    if sc.get("stage7_mode"):
+        import stage7  # Stage 7 S7-C: kịch bản phải trùng bộ chuẩn và đã ghim bản dịch
+        errs = stage7.scenario_errors(sc)
+        if errs:
+            die("kịch bản Stage 7 không hợp lệ:\n  " + "\n  ".join(errs))
     if sc.get("stage6_mode"):
         import stage6  # Stage 6 v1.0: kịch bản phải trùng bộ chuẩn và đã ghim bản dịch Stage 6
         errs = stage6.scenario_errors(sc)

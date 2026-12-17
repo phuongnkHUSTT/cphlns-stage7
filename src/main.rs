@@ -60,7 +60,8 @@ Bài toán lấy hàng động về depot với xe tải và drone độc lập 
         policy=0|1|2 (fully-flexible, mode-fixed, vehicle-fixed; mặc định 0), par_exp=E (PAR-S-EXP, E lần chèn thử mỗi lần gọi PAR).
         rc7: jcar_mode=5 (M5 Equal-priority repair); method=alns (ALNS-DAOB-inspired) với arho= aseg= aeta= adelta= ameta=0|1.
         rc8: method=alns alns_branch=0|5|2|4 (Off | ALNS-M5 | ALNS-M2 | ALNS-JCAR) alns_h=H (mặc định 27).
-        RC9.0: audit=1 khảo sát cơ hội tái phân công trên bản sao của BEST mỗi lần họp (không đổi quỹ đạo; khoá audit_* trong summary).
+        RC9.0: audit=1 khảo sát cơ hội tái phân công trên bản sao của BEST mỗi lần họp; audit=2 (Stage 7) chỉ phân rã đơn bị từ chối
+        (không đổi quỹ đạo; khoá audit_* trong summary).
         Stage 6: method=alns alns_repair=0|1|2|3|4 (V0 DAOB | V1 tích hợp | V2 cam kết trước | V3 Greedy/Regret+PAR | V4 R1/R2/R3+PAR).
 
   --convert <tệp.json> [out=tệp_ra.json]
@@ -263,7 +264,9 @@ fn run_single(path: &str, args: &Args) -> Result<(), String> {
     match args.usize("audit", 0) {
         0 => {}
         1 => sim.audit = Some(audit::Auditor::default()),
-        _ => return Err("audit phải là 0 hoặc 1".into()),
+        // Stage 7: chỉ phân rã đơn bị từ chối (chỉ đọc, ngoài hạn chót; quỹ đạo không đổi).
+        2 => sim.audit = Some(audit::Auditor { rejections_only: true, ..Default::default() }),
+        _ => return Err("audit phải là 0, 1 hoặc 2".into()),
     }
     sim.run();
     let wall = started.elapsed().as_secs_f64();

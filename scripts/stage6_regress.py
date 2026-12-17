@@ -9,6 +9,9 @@ có phân đoạn, meta-destroy và JCAR). Mỗi lần chạy, hai bản dịch 
 công bố từng epoch, kế hoạch cuối, mọi bộ đếm) giống hệt, trừ (a) các trường thời gian đồng hồ (tên chứa `seconds`, `sec_`,
 `wall_time`, `overrun`), (b) các trường MỚI của Stage 6 (`alns_repair`, `alns_repair_label`, `s6_*`) chỉ có ở bản Stage 6. Bản
 Stage 6 không được thiếu trường nào của bản đóng băng. Ghi <thư_mục_ra>/stage6_regress.json và in bảng; sai một lần là thoát 1.
+
+`--grid stage7` (Stage 7 v1.1, S7-C): lưới thay bằng 2 instance pilot C101, RC101 × ba đội xe REF/D-/T- (dataset/stage7_fleet)
+× ba chính sách VF/MF/FF của ALNS-DAOB (V0) × seed; dùng cùng `--new-args audit=2` để chứng minh S7-C chạy đúng thuật toán Stage 5.
 """
 import argparse
 import hashlib
@@ -82,19 +85,30 @@ def main(argv):
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", default="1,2,3")
     ap.add_argument("--new-args", default="", help="tham số thêm cho bản mới, ví dụ 'audit=1' (RC9.0)")
+    ap.add_argument("--grid", default="stage6", choices=["stage6", "stage7"])
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     seeds = [int(s) for s in a.seeds.split(",")]
     rows, bad = [], 0
-    for fam in PILOTS:
-        inst = os.path.join(ROOT, "dataset", "pilot_v3", f"{fam}_s1_d60_P1_t2_d2_e300_c0.4_L1800.json")
-        for label, margs in METHODS.items():
+    if a.grid == "stage6":
+        grid = [(fam, os.path.join(ROOT, "dataset", "pilot_v3", f"{fam}_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"), METHODS) for fam in PILOTS]
+    else:
+        grid = []
+        base = ["method=alns"] + ALNS + [c for c in COMMON if not c.startswith("policy")]
+        meth = {f"DAOB_{p}": base + [f"policy={v}"] for p, v in (("VF", 2), ("MF", 1), ("FF", 0))}
+        for fam in ("C101", "RC101"):
+            for fl, tok, d in (("REF", "t2_d2", "dataset/pilot_v3"), ("D-", "t2_d1", "dataset/stage7_fleet/pilot"),
+                               ("T-", "t1_d2", "dataset/stage7_fleet/pilot")):
+                grid.append((f"{fam}/{fl}", os.path.join(ROOT, d, f"{fam}_s1_d60_P1_{tok}_e300_c0.4_L1800.json"), meth))
+    for fam, inst, methods in grid:
+        for label, margs in methods.items():
             for seed in seeds:
                 sols = {}
                 for tag, binary in (("frozen", a.frozen), ("new", a.new)):
-                    sol = os.path.join(a.out, f"{label}__{fam}__s{seed}__{tag}.json")
+                    sol = os.path.join(a.out, f"{label}__{fam.replace('/', '_')}__s{seed}__{tag}.json")
                     extra = a.new_args.split() if tag == "new" else []
-                    cmd = [binary, "--run", inst] + margs + COMMON + [f"iters={a.iters}", f"seed={seed}", f"out={sol}"] + extra
+                    common = COMMON if a.grid == "stage6" else []
+                    cmd = [binary, "--run", inst] + margs + common + [f"iters={a.iters}", f"seed={seed}", f"out={sol}"] + extra
                     r = subprocess.run(cmd, capture_output=True, text=True)
                     if r.returncode != 0:
                         print(f"LỖI chạy {tag}: {' '.join(cmd)}\n{r.stderr[-500:]}", file=sys.stderr)
@@ -106,13 +120,13 @@ def main(argv):
                              "profit": s["profit"], "iterations": s["iterations"], "accepted": s["accepted"],
                              "frozen_solution_sha256": sha(sols["frozen"]), "new_solution_sha256": sha(sols["new"])})
                 bad += d is not None
-                print(f"{label:10s} {fam:6s} s{seed}: {'TRÙNG TỪNG BIT' if d is None else 'KHÁC ' + d}  "
+                print(f"{label:10s} {fam:9s} s{seed}: {'TRÙNG TỪNG BIT' if d is None else 'KHÁC ' + d}  "
                       f"(lợi nhuận {s['profit']:.4f}, {s['iterations']} vòng)", flush=True)
-    res = {"frozen_vrp_sha256": sha(a.frozen), "new_vrp_sha256": sha(a.new), "new_args": a.new_args, "iters": a.iters, "seeds": seeds, "runs": len(rows),
+    res = {"grid": a.grid, "frozen_vrp_sha256": sha(a.frozen), "new_vrp_sha256": sha(a.new), "new_args": a.new_args, "iters": a.iters, "seeds": seeds, "runs": len(rows),
            "identical": len(rows) - bad, "rows": rows}
     json.dump(res, open(os.path.join(a.out, "stage6_regress.json"), "w"), indent=1, ensure_ascii=False)
     print(f"\nHồi quy: {len(rows) - bad}/{len(rows)} lần chạy trùng từng bit với bản đóng băng "
-          f"(V0 ALNS-DAOB và V5 CP-HLNS, fixed-iteration {a.iters} vòng/epoch{', bản mới thêm ' + a.new_args if a.new_args else ''})")
+          f"({'V0 ALNS-DAOB và V5 CP-HLNS' if a.grid == 'stage6' else 'ALNS-DAOB VF/MF/FF trên đội xe REF/D-/T-'}, fixed-iteration {a.iters} vòng/epoch{', bản mới thêm ' + a.new_args if a.new_args else ''})")
     print(f"bản đóng băng {res['frozen_vrp_sha256']}\nbản mới       {res['new_vrp_sha256']}")
     return 0 if bad == 0 else 1
 

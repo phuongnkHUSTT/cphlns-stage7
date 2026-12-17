@@ -1,6 +1,6 @@
-# Stage 6 v1.0 (production) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
+# Stage 6 v1.1 / S7-A (production) — sinh bởi scripts/stage6.py; KHÔNG sửa tay
 name = "stage6_part23"
-description = "Stage 6 production, mechanism analysis V0-V5 (tau = 1.0 s), seeds 1-10"
+description = "Stage 6 v1.1 / S7-A production, V0-V2 (tau = 1.0 s), seeds 1-10"
 stage6_mode = "production"
 budget_mode = "fixed_time"
 time_limit = 1.0
@@ -30,6 +30,7 @@ label = "V0_DAOB"
 alns_branch = 0
 alns_repair = 0
 policy = 0
+audit = 2
 alns_rho = 0.3
 alns_segment = 100
 alns_eta = 0.8
@@ -41,6 +42,7 @@ label = "V1_INTEGRATED"
 alns_branch = 0
 alns_repair = 1
 policy = 0
+audit = 2
 alns_rho = 0.3
 alns_segment = 100
 alns_eta = 0.8
@@ -52,38 +54,12 @@ label = "V2_COMMIT_FIRST"
 alns_branch = 0
 alns_repair = 2
 policy = 0
+audit = 2
 alns_rho = 0.3
 alns_segment = 100
 alns_eta = 0.8
 alns_delta = 100
 alns_meta = 1
-
-[[configs]]
-label = "V3_GREEDY_PAR"
-alns_branch = 0
-alns_repair = 3
-policy = 0
-alns_rho = 0.3
-alns_segment = 100
-alns_eta = 0.8
-alns_delta = 100
-alns_meta = 1
-
-[[configs]]
-label = "V4_RULES_PAR"
-alns_branch = 0
-alns_repair = 4
-policy = 0
-alns_rho = 0.3
-alns_segment = 100
-alns_eta = 0.8
-alns_delta = 100
-alns_meta = 1
-
-[[configs]]
-label = "V5_CPHLNS"
-methods = ["full"]
-policy = 0
 
 [[instances]]
 path = "dataset/solomon_v3/benchmark/RC106_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"

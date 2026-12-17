@@ -1,0 +1,92 @@
+# Stage 7 v1.1 S7-C (pilot) — sinh bởi scripts/stage7.py; KHÔNG sửa tay
+name = "stage7_pilot"
+description = "Stage 7 S7-C pilot: fleets REF/D-/T- x VF/MF/FF, DAOB std, audit=2, seeds 1-1"
+stage7_mode = "pilot"
+budget_mode = "fixed_time"
+time_limit = 1.0
+seeds = [1]
+methods = ["alns"]
+keep_solutions = true
+jobs = 1
+output_dir = "results/stage7_pilot"
+expect_vrp_sha256 = "CHUA_GHIM"
+expect_checker_sha256 = "b332aca659645313b10d19d9d5b183272e800e9edac6145fd59cee2604612d7c"
+schedule = "scenarios/stage7_pilot/stage7_pilot_schedule.csv"
+
+[params]
+gamma = 0.25
+n_jcar = 27
+n_anc = 8
+k = 4
+
+[overrun]
+rate_1ms_max = 0.01
+p99_frac_max = 0.05
+max_frac_max = 0.25
+
+[[configs]]
+label = "VF"
+alns_branch = 0
+policy = 2
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+audit = 2
+
+[[configs]]
+label = "MF"
+alns_branch = 0
+policy = 1
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+audit = 2
+
+[[configs]]
+label = "FF"
+alns_branch = 0
+policy = 0
+alns_rho = 0.3
+alns_segment = 100
+alns_eta = 0.8
+alns_delta = 100
+alns_meta = 1
+audit = 2
+
+[[instances]]
+path = "dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "f32646477f8179adf0e2d12ecd59a10bce6195344ec18734a19be06ebda1054c"
+fleet = "REF"
+
+[[instances]]
+path = "dataset/stage7_fleet/pilot/C101_s1_d60_P1_t2_d1_e300_c0.4_L1800.json"
+sha256 = "e77c60cb79dfabf4767c88b303572af2b0220a5d1d959c44735f498f001a0eed"
+fleet = "D-"
+block_with = "dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+
+[[instances]]
+path = "dataset/stage7_fleet/pilot/C101_s1_d60_P1_t1_d2_e300_c0.4_L1800.json"
+sha256 = "665ec46cf4d0d946340ccf7499fa9f96bd7a12ddde0f4f1fdac35942998f961c"
+fleet = "T-"
+block_with = "dataset/pilot_v3/C101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+
+[[instances]]
+path = "dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+sha256 = "8eb5581809d3d32daad9bba5300722f1aa24e9eea2cdb26c4f69338bcb79e118"
+fleet = "REF"
+
+[[instances]]
+path = "dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t2_d1_e300_c0.4_L1800.json"
+sha256 = "acab3b72ae0a26560d11a78569f11204f6ac37f7609fdc84ea1d75746c0a5a37"
+fleet = "D-"
+block_with = "dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"
+
+[[instances]]
+path = "dataset/stage7_fleet/pilot/RC101_s1_d60_P1_t1_d2_e300_c0.4_L1800.json"
+sha256 = "6cc95eee469d2b42cd86b82679daabd82003faf7f82580e0223465c1fc6857d8"
+fleet = "T-"
+block_with = "dataset/pilot_v3/RC101_s1_d60_P1_t2_d2_e300_c0.4_L1800.json"

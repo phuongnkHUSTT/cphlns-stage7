@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Stage 6: phân tích cơ chế tái thiết sau Stage 5 (đặc tả Stage 6 v1.0). Sinh và kiểm tra kịch bản.
+"""Stage 6 v1.1 = S7-A của Stage 7 (đặc tả Stage 7 v1.1, Mục S7-A; xây trên đặc tả Stage 6 v1.0). Sinh và kiểm tra kịch bản.
 
-Stage 6 là phân tích cơ chế BỔ SUNG, hậu kiểm: không chọn lại thuật toán, không đổi kết luận đã đóng băng của Stage 5, không hiệu
-chỉnh tham số, không thêm toán tử hay heuristic. Sáu cấu hình đi từ ALNS-DAOB gốc tới CP-HLNS gốc, mỗi bước đổi một thành phần:
+Phân tích cơ chế BỔ SUNG, hậu kiểm: không chọn lại thuật toán, không đổi kết luận đã đóng băng của Stage 5, không hiệu chỉnh tham
+số, không thêm toán tử hay heuristic. Ba cấu hình (rút gọn từ sáu cấu hình của Stage 6 v1.0):
 
-  V0  ALNS-DAOB gốc (đúng DAOB_FF_std của Stage 5)            alns_repair = 0
-  V1  chèn tích hợp: Greedy/Regret, RRP-1, RIPP-1, ITSR-2      alns_repair = 1
-  V2  chèn cam kết trước: Greedy/Regret, RRP-1, RIPP-2, ITSR-2 alns_repair = 2
-  V3  Greedy/Regret khôi phục cam kết, rồi PAR nhận đơn mới    alns_repair = 3
-  V4  R1/R2/R3 khôi phục cam kết, rồi PAR nhận đơn mới         alns_repair = 4
-  V5  CP-HLNS gốc (Full, có JCAR; đúng FULL_std của Stage 5)   method = full
+  V0  ALNS-DAOB gốc (đúng DAOB_FF_<ngân sách> của Stage 5)      alns_repair = 0
+  V1  chèn tích hợp: Greedy/Regret, RRP-1, RIPP-1, ITSR-2        alns_repair = 1
+  V2  chèn cam kết trước: Greedy/Regret, RRP-1, RIPP-2, ITSR-2   alns_repair = 2
 
-Chung: Fully-flexible, Standard τ = 1,0 s/epoch, tham số ALNS đóng băng (ρ 0,3, phân đoạn 100, η 0,8, δ 100, meta-destroy bật),
-γ 0,25, n_JCAR 27, n_anc 8, K 4. Khối = (instance, seed): sáu cấu hình chạy liền nhau trên cùng runner, thứ tự xoay vòng.
+Mọi cấu hình chạy với `audit=2` (chỉ phân rã đơn bị từ chối, chỉ đọc, ngoài hạn chót; quỹ đạo trùng từng bit với audit=0): đó là
+dữ liệu của S7-B2. Chung: Fully-flexible, tham số ALNS đóng băng của từng ngân sách, γ 0,25, n_JCAR 27, n_anc 8, K 4. Khối =
+(instance, seed): ba cấu hình chạy liền nhau trên cùng runner, thứ tự xoay vòng.
+
+Chế độ: production (Standard τ = 1,0 s; 30 benchmark × seed 1–10 = 900 lần; kiểm định chính), short (Short τ = 0,2 s; 900 lần;
+cùng các phép, báo cáo là kiểm tra độ vững), pilot (Standard; 6 pilot × seed 1–2 = 36 lần; chỉ kiểm tra kỹ thuật).
 
 Dùng:
-  python3 scripts/stage6.py production       sinh scenarios/stage6/ (30 benchmark × seed 1–10 × 6 cấu hình = 1.800 lần chạy)
-  python3 scripts/stage6.py pilot            sinh scenarios/stage6_pilot/ (6 pilot × seed 1–2 × 6 cấu hình = 72 lần; chỉ kiểm tra kỹ thuật)
-  python3 scripts/stage6.py check <mode>     kiểm dữ liệu và kịch bản đã commit (trùng từng byte với bộ chuẩn); không ghi gì
-  python3 scripts/stage6.py pins <vrp>       kiểm SHA-256 của bản dịch Stage 6 và checker so với giá trị ghim (preflight)
-  python3 scripts/stage6.py pin <sha256>     GHIM SHA-256 bản dịch Stage 6 (do workflow stage6/check in ra, rustc 1.100.1): sửa hằng
-                                             STAGE6_VRP trong tệp này rồi sinh lại cả hai bộ kịch bản. Chỉ làm một lần, trước biên bản
-                                             đóng băng Stage 6
-  python3 scripts/stage6.py parts <mode> <chọn_phần>
-                                             in danh sách phần (JSON) cho ma trận workflow; <chọn_phần> = all | 1-15 | 3,7,9
+  python3 scripts/stage6.py production|short|pilot   sinh kịch bản của chế độ (KHÔNG sửa tay)
+  python3 scripts/stage6.py check <mode>             kiểm dữ liệu và kịch bản đã commit (trùng từng byte với bộ chuẩn)
+  python3 scripts/stage6.py pins <vrp>               kiểm SHA-256 của bản dịch và checker so với giá trị ghim (preflight)
+  python3 scripts/stage6.py pin <sha256>             GHIM SHA-256 bản dịch (do workflow stage6/check in ra, rustc 1.100.1): sửa
+                                                     hằng STAGE6_VRP rồi sinh lại MỌI bộ kịch bản Stage 6 và Stage 7 (S7-C dùng
+                                                     cùng bản dịch). Chỉ làm một lần, trước biên bản đóng băng
+  python3 scripts/stage6.py parts <mode> <chọn_phần> in danh sách phần (JSON); <chọn_phần> = all | 1-15 | 3,7,9
 Chưa ghim (STAGE6_VRP = None) thì kịch bản ghi expect_vrp_sha256 = "CHUA_GHIM" và mọi lần chạy đều bị từ chối.
 """
 import functools
@@ -55,26 +54,32 @@ BASE = dict(stage5.BASE)
 TAU = 1.0
 ALNS = dict(stage5.ALNS["std"])
 OVERRUN = dict(stage5.OVERRUN)
-# Sáu cấu hình, thứ tự khai báo V0 → V5 (lịch khối xoay vòng thứ tự này).
-CONFIGS = [
-    {"label": "V0_DAOB", "alns_branch": 0, "alns_repair": 0, "policy": 0, **ALNS},
-    {"label": "V1_INTEGRATED", "alns_branch": 0, "alns_repair": 1, "policy": 0, **ALNS},
-    {"label": "V2_COMMIT_FIRST", "alns_branch": 0, "alns_repair": 2, "policy": 0, **ALNS},
-    {"label": "V3_GREEDY_PAR", "alns_branch": 0, "alns_repair": 3, "policy": 0, **ALNS},
-    {"label": "V4_RULES_PAR", "alns_branch": 0, "alns_repair": 4, "policy": 0, **ALNS},
-    {"label": "V5_CPHLNS", "methods": ["full"], "policy": 0},
-]
+AUDIT = 2  # S7-B2: phân rã đơn bị từ chối (chỉ đọc)
+
+
+def configs(budget):
+    """Ba cấu hình, thứ tự khai báo V0 → V2 (lịch khối xoay vòng thứ tự này)."""
+    a = dict(stage5.ALNS[budget])
+    return [
+        {"label": "V0_DAOB", "alns_branch": 0, "alns_repair": 0, "policy": 0, "audit": AUDIT, **a},
+        {"label": "V1_INTEGRATED", "alns_branch": 0, "alns_repair": 1, "policy": 0, "audit": AUDIT, **a},
+        {"label": "V2_COMMIT_FIRST", "alns_branch": 0, "alns_repair": 2, "policy": 0, "audit": AUDIT, **a},
+    ]
+
+
+CONFIGS = configs("std")
 LABELS = [c["label"] for c in CONFIGS]
 
 MODES = {
-    "production": {"dir": "scenarios/stage6", "prefix": "stage6", "seeds": list(range(1, 11)), "runs": 1800, "n": 30},
-    "pilot": {"dir": "scenarios/stage6_pilot", "prefix": "stage6_pilot", "seeds": [1, 2], "runs": 72, "n": 6},
+    "production": {"dir": "scenarios/stage6", "prefix": "stage6", "seeds": list(range(1, 11)), "runs": 900, "n": 30, "budget": "std"},
+    "short": {"dir": "scenarios/stage6_short", "prefix": "stage6_short", "seeds": list(range(1, 11)), "runs": 900, "n": 30, "budget": "short"},
+    "pilot": {"dir": "scenarios/stage6_pilot", "prefix": "stage6_pilot", "seeds": [1, 2], "runs": 36, "n": 6, "budget": "std"},
 }
 
 
 def check_data(mode):
     """Danh sách instance (path, sha256) của chế độ; dữ liệu phải khớp manifest 48 instance đóng băng (kiểm như Stage 5)."""
-    if mode == "production":
+    if mode in ("production", "short"):
         return stage5.check_data("production")
     if mode != "pilot":
         raise DataError(f"chế độ không hợp lệ: {mode}")
@@ -96,15 +101,16 @@ def vrp_pin():
 
 
 def text(mode, name, desc, insts, sched, part_of, seeds, pin):
-    L = [f"# Stage 6 v1.0 ({mode}) — sinh bởi scripts/stage6.py; KHÔNG sửa tay", f'name = "{name}"', f'description = "{desc}"',
-         f'stage6_mode = "{mode}"', 'budget_mode = "fixed_time"', f"time_limit = {TAU}",
+    budget = MODES[mode]["budget"]
+    L = [f"# Stage 6 v1.1 / S7-A ({mode}) — sinh bởi scripts/stage6.py; KHÔNG sửa tay", f'name = "{name}"', f'description = "{desc}"',
+         f'stage6_mode = "{mode}"', 'budget_mode = "fixed_time"', f"time_limit = {stage5.TAU[budget]}",
          f"seeds = {stage5.fmt(seeds)}", 'methods = ["alns"]', "keep_solutions = true", "jobs = 1", f'output_dir = "results/{name}"',
          f'expect_vrp_sha256 = "{pin}"', f'expect_checker_sha256 = "{FROZEN_CHECKER}"', f'schedule = "{sched}"']
     if part_of:
         L.append(f'part_of = "{part_of}"')
     L += ["", "[params]"] + [f"{k} = {stage5.fmt(v)}" for k, v in BASE.items()]
     L += ["", "[overrun]"] + [f"{k} = {v}" for k, v in OVERRUN.items()]
-    for c in CONFIGS:
+    for c in configs(budget):
         L += ["", "[[configs]]"] + [f"{k} = {stage5.fmt(v)}" for k, v in c.items()]
     for i in insts:
         L += ["", "[[instances]]", f'path = "{i["path"]}"', f'sha256 = "{i["sha256"]}"']
@@ -120,7 +126,7 @@ def generate(mode, root=ROOT, quiet=False, pin=None):
     for f in os.listdir(out):
         os.remove(os.path.join(out, f))
     name = M["prefix"]
-    desc = f"Stage 6 {mode}, mechanism analysis V0-V5 (tau = {TAU} s), seeds {M['seeds'][0]}-{M['seeds'][-1]}"
+    desc = f"Stage 6 v1.1 / S7-A {mode}, V0-V2 (tau = {stage5.TAU[M['budget']]} s), seeds {M['seeds'][0]}-{M['seeds'][-1]}"
     full = os.path.join(out, f"{name}.toml")
     with open(full, "w") as f:
         f.write(text(mode, name, desc, insts, f"{M['dir']}/{name}_schedule.csv", None, M["seeds"], pin))
@@ -209,11 +215,13 @@ def scenario_errors(sc):
 # Bộ đếm cơ chế bắt buộc ở mọi dòng Stage 6 (đặc tả Mục 6): thiếu hoặc sai định dạng là lỗi, không coi là 0.
 S6_FIELDS = ["s6_reconstructions", "s6_new_admitted", "s6_new_before_com", "s6_reconstruct_seconds", "repair_attempts",
              "repair_infeasible", "repair_timeout", "candidate_timeout", "nb_removed", "search_iterations", "new_best_candidates",
-             "iterations", "epochs", "alns_repair"]
+             "iterations", "epochs", "alns_repair", "audit", "audit_snapshots", "audit_rejected", "audit_rej_exec_fail",
+             "audit_rej_plan_profitable", "audit_rej_plan_unprofitable", "audit_rej_blocked_by_plan", "audit_rej_blocked_by_exec",
+             "audit_rej_depot_infeasible"]
 
 
 def row_errors(sc, rows, ids):
-    """Kiểm từng dòng kết quả Stage 6: đủ bộ đếm cơ chế, đúng cấu hình V0–V5, bất biến kế toán của bộ đếm."""
+    """Kiểm từng dòng kết quả Stage 6 v1.1: đủ bộ đếm cơ chế và phân rã (audit=2), đúng cấu hình V0–V2, bất biến kế toán."""
     errs = []
     want_code = {c["label"]: c.get("alns_repair", 0) for c in CONFIGS}
     for jid, r in zip(ids, rows):
@@ -228,6 +236,12 @@ def row_errors(sc, rows, ids):
         if len(vals) != len(S6_FIELDS):
             continue
         cfg = r.get("config")
+        if int(vals["audit"]) != AUDIT or vals["audit_snapshots"] != vals["epochs"] or vals["audit_rej_exec_fail"] != 0:
+            errs.append(f"{jid}: phân rã đơn bị từ chối không hợp lệ (audit={vals['audit']:g}, trạng thái chụp {vals['audit_snapshots']:g}"
+                        f"/{vals['epochs']:g}, exec_fail {vals['audit_rej_exec_fail']:g})")
+        if sum(vals[f"audit_rej_{k}"] for k in ("plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec",
+                                                 "depot_infeasible")) != vals["audit_rejected"]:
+            errs.append(f"{jid}: năm nhóm đơn bị từ chối không cộng đủ audit_rejected")
         if cfg not in want_code:
             errs.append(f"{jid}: cấu hình {cfg} không thuộc V0–V5")
             continue
@@ -238,9 +252,9 @@ def row_errors(sc, rows, ids):
         hi = vals["repair_attempts"] - vals["repair_infeasible"] - vals["repair_timeout"]
         lo = hi - vals["candidate_timeout"]
         rec = vals["s6_reconstructions"]
-        if (cfg == "V5_CPHLNS" and not lo <= rec <= hi) or (cfg != "V5_CPHLNS" and rec != lo):
+        if rec != lo:
             errs.append(f"{jid}: s6_reconstructions = {rec:g} không khớp kế toán sửa chữa ({lo:g}…{hi:g})")
-        if cfg in ("V2_COMMIT_FIRST", "V3_GREEDY_PAR", "V4_RULES_PAR", "V5_CPHLNS") and vals["s6_new_before_com"] != 0:
+        if cfg == "V2_COMMIT_FIRST" and vals["s6_new_before_com"] != 0:
             errs.append(f"{jid}: {cfg} có s6_new_before_com = {vals['s6_new_before_com']:g} (phải bằng 0)")
     return errs
 
@@ -248,7 +262,11 @@ def row_errors(sc, rows, ids):
 def parts(mode, sel):
     if mode not in MODES:
         raise DataError(f"chế độ không hợp lệ: {mode}")
-    n = MODES[mode]["n"]
+    return parts_of(MODES[mode]["n"], sel)
+
+
+def parts_of(n, sel):
+    """Chọn phần trong 1..n: all | a-b | a,b,c (dùng chung cho Stage 6 và Stage 7)."""
     sel = sel.strip()
     if sel == "all":
         want = list(range(1, n + 1))
@@ -279,8 +297,19 @@ def check_pins(vrp, checker=rs.CHECKER):
     return errs
 
 
-def pin(sha, path=os.path.abspath(__file__)):
-    """Ghim SHA-256 bản dịch Stage 6: sửa đúng một dòng `STAGE6_VRP = …` của tệp này, rồi sinh lại hai bộ kịch bản."""
+def regenerate_all():
+    """Sinh lại mọi bộ kịch bản dùng bản dịch đã ghim: Stage 6 v1.1 (S7-A) và Stage 7 (S7-C)."""
+    canonical.cache_clear()
+    for mode in MODES:
+        generate(mode)
+    import stage7
+    stage7.canonical.cache_clear()
+    for mode in stage7.MODES:
+        stage7.generate(mode)
+
+
+def pin(sha, path=os.path.abspath(__file__), regen=None):
+    """Ghim SHA-256 bản dịch: sửa đúng một dòng `STAGE6_VRP = …` của tệp này, rồi sinh lại mọi bộ kịch bản Stage 6 và Stage 7."""
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise DataError("SHA-256 phải là 64 ký tự hex thường")
     src = open(path).read()
@@ -292,9 +321,7 @@ def pin(sha, path=os.path.abspath(__file__)):
     open(path, "w").write(src.replace("STAGE6_VRP = None\n", f'STAGE6_VRP = "{sha}"\n', 1))
     global STAGE6_VRP
     STAGE6_VRP = sha
-    canonical.cache_clear()
-    for mode in MODES:
-        generate(mode)
+    (regen or regenerate_all)()
 
 
 def main(argv):

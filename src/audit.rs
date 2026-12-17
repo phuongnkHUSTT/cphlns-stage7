@@ -286,6 +286,8 @@ impl MoveRec {
 /// Toàn bộ thống kê của lần chạy, cộng dồn qua các trạng thái chụp.
 #[derive(Default)]
 pub struct Auditor {
+    /// Stage 7: `true` (audit=2) = chỉ phân rã đơn bị từ chối, bỏ S1–S3 và S3-FI (rẻ hơn); `false` (audit=1) = khảo sát RC9.0 đầy đủ.
+    pub rejections_only: bool,
     pub snapshots: u64,
     pub rejected: u64,
     pub direct_inserted: u64,
@@ -536,6 +538,14 @@ impl Auditor {
         self.rej.truck_depot_checked += rej.truck_depot_checked;
         self.rej.truck_depot_feasible += rej.truck_depot_feasible;
         self.rej.exec_fail += rej.exec_fail;
+        if self.rejections_only {
+            self.snapshots += 1;
+            self.rejected += n_u0 as u64;
+            let secs = started.elapsed().as_secs_f64();
+            self.seconds += secs;
+            self.log.push(json!({"epoch": epoch, "t": s0.current_time, "u0": n_u0, "p_s0": p_s0, "sec": secs, "rejections": rej_rows}));
+            return;
+        }
 
         // S1
         let t = Instant::now();
@@ -645,7 +655,7 @@ impl Auditor {
     /// Các khoá `audit_*` thêm vào summary (chỉ khi `audit=1`).
     pub fn summary_fields(&self) -> Vec<(String, serde_json::Value)> {
         let mut v: Vec<(String, serde_json::Value)> = vec![
-            ("audit".into(), json!(1)),
+            ("audit".into(), json!(if self.rejections_only { 2 } else { 1 })),
             ("audit_snapshots".into(), json!(self.snapshots)),
             ("audit_rejected".into(), json!(self.rejected)),
             ("audit_direct_inserted".into(), json!(self.direct_inserted)),
@@ -854,19 +864,20 @@ mod tests {
     fn audit_does_not_change_the_trajectory() {
         let data = crate::convert::load_input("dataset/pilot_v3/RC201_s1_d60_P1_t2_d2_e300_c0.4_L1800.json").expect("pilot V3");
         let params = AlgoParams { max_iterations: 60, epoch_time_limit: f64::INFINITY, ..AlgoParams::calibrated() };
-        let run = |audit: bool| {
+        let run = |audit: u8| {
             let mut sim = crate::simulator::Simulator::new(&data, crate::cphlns::Method::AlnsDaob, params, 5);
             sim.plan_log = Some(Vec::new());
-            if audit {
-                sim.audit = Some(Auditor::default());
+            if audit > 0 {
+                sim.audit = Some(Auditor { rejections_only: audit == 2, ..Default::default() });
             }
             sim.run();
             let snaps = sim.audit.as_ref().map_or(0, |a| a.snapshots);
             let inval = sim.audit.as_ref().map_or(0, |a| a.counters.invalid + a.counters.pred_mismatch);
             (serde_json::to_string(&sim.plan_log).unwrap(), fingerprint(&sim.state), sim.stats.search.iterations, sim.stats.accepted, snaps, inval)
         };
-        let (a, b) = (run(false), run(true));
+        let (a, b, c) = (run(0), run(1), run(2));
         assert_eq!((&a.0, &a.1, a.2, a.3), (&b.0, &b.1, b.2, b.3));
-        assert_eq!((a.4, b.4, b.5), (0, 49, 0));
+        assert_eq!((&a.0, &a.1, a.2, a.3), (&c.0, &c.1, c.2, c.3), "audit=2 cũng không đổi quỹ đạo");
+        assert_eq!((a.4, b.4, b.5, c.4), (0, 49, 0, 49));
     }
 }

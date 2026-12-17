@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kiểm thử Stage 6 v1.0: sáu cấu hình đúng thiết kế (V0 = DAOB_FF_std và V5 = FULL_std của Stage 5), kịch bản trùng bộ chuẩn và
+"""Kiểm thử Stage 6 v1.1 (S7-A): ba cấu hình đúng thiết kế (V0 = DAOB_FF_<ngân sách> của Stage 5, audit=2), kịch bản trùng bộ chuẩn và
 từ chối khi chưa ghim bản dịch, lệnh ghim, kiểm dòng kết quả (bộ đếm cơ chế), bộ so sánh hồi quy, thống kê (Hodges–Lehmann, khoảng
 tin cậy chính xác, TOST signed-rank, bốn trường hợp kết luận, Holm) và bảng báo cáo trên dữ liệu giả."""
 import csv
@@ -26,17 +26,18 @@ def stage5_std_configs():
 
 
 class Design(unittest.TestCase):
-    def test_six_configurations_in_order(self):
-        self.assertEqual(stage6.LABELS, ["V0_DAOB", "V1_INTEGRATED", "V2_COMMIT_FIRST", "V3_GREEDY_PAR", "V4_RULES_PAR", "V5_CPHLNS"])
-        self.assertEqual([c.get("alns_repair") for c in stage6.CONFIGS], [0, 1, 2, 3, 4, None])
-        self.assertTrue(all(c["policy"] == 0 for c in stage6.CONFIGS), "mọi cấu hình Fully-flexible")
+    def test_three_configurations_in_order(self):
+        for b in ("std", "short"):
+            C = stage6.configs(b)
+            self.assertEqual([c["label"] for c in C], ["V0_DAOB", "V1_INTEGRATED", "V2_COMMIT_FIRST"])
+            self.assertEqual([c.get("alns_repair") for c in C], [0, 1, 2])
+            self.assertTrue(all(c["policy"] == 0 and c["audit"] == 2 for c in C), "Fully-flexible, audit=2")
 
-    def test_v0_and_v5_are_the_stage5_algorithms(self):
-        s5 = stage5_std_configs()
-        v0 = {k: v for k, v in stage6.CONFIGS[0].items() if k not in ("label", "alns_repair")}
-        self.assertEqual(v0, {k: v for k, v in s5["DAOB_FF_std"].items() if k != "label"})
-        v5 = {k: v for k, v in stage6.CONFIGS[5].items() if k != "label"}
-        self.assertEqual(v5, {k: v for k, v in s5["FULL_std"].items() if k != "label"})
+    def test_v0_is_the_stage5_algorithm(self):
+        for b in ("std", "short"):
+            s5 = {c["label"]: c for c in stage5.configs(b)}
+            v0 = {k: v for k, v in stage6.configs(b)[0].items() if k not in ("label", "alns_repair", "audit")}
+            self.assertEqual(v0, {k: v for k, v in s5[f"DAOB_FF_{b}"].items() if k != "label"})
 
     def test_frozen_parameters_unchanged(self):
         self.assertEqual(stage6.BASE, stage5.BASE)
@@ -49,7 +50,7 @@ class Design(unittest.TestCase):
             self.assertEqual(c["alns_branch"], 0)
 
     def test_run_counts_and_blocks(self):
-        for mode, (n_inst, n_seed) in {"pilot": (6, 2), "production": (30, 10)}.items():
+        for mode, (n_inst, n_seed, tau) in {"pilot": (6, 2, 1.0), "production": (30, 10, 1.0), "short": (30, 10, 0.2)}.items():
             files = stage6.canonical(mode)
             sc_text = files[f"{stage6.MODES[mode]['prefix']}.toml"].decode()
             tmp = tempfile.mkdtemp()
@@ -58,8 +59,8 @@ class Design(unittest.TestCase):
                 open(p, "w").write(sc_text)
                 sc = rs.load_scenario(p)
                 grid = rs.job_grid(sc)
-                self.assertEqual(len(grid), 6 * n_inst * n_seed)
-                self.assertEqual(sc["time_limit"], 1.0)
+                self.assertEqual(len(grid), 3 * n_inst * n_seed)
+                self.assertEqual(sc["time_limit"], tau)
                 self.assertEqual(sc["seeds"], stage6.MODES[mode]["seeds"])
             finally:
                 shutil.rmtree(tmp)
@@ -69,7 +70,7 @@ class Design(unittest.TestCase):
                 blocks.setdefault(r["block"], []).append(r)
             self.assertEqual(len(blocks), n_inst * n_seed)
             for b in blocks.values():
-                self.assertEqual(sorted(r["config"] for r in b), sorted(stage6.LABELS), "mỗi khối đủ sáu cấu hình")
+                self.assertEqual(sorted(r["config"] for r in b), sorted(stage6.LABELS), "mỗi khối đủ ba cấu hình")
                 self.assertEqual(len({(r["instance"], r["seed"]) for r in b}), 1)
             offs = {r["offset"] for r in rows}
             self.assertGreater(len(offs), 1, "thứ tự trong khối phải xoay vòng")
@@ -152,15 +153,15 @@ class Scenarios(unittest.TestCase):
             if "STAGE6_VRP = None\n" not in src:
                 self.skipTest("đã ghim")
             old_gen, old_val = stage6.generate, stage6.STAGE6_VRP
-            stage6.generate = lambda mode: None  # không ghi vào repo trong kiểm thử
+            stage6.generate = lambda mode: None  # không ghi vào repo trong kiểm thử (Stage 6 và Stage 7)
             try:
                 with self.assertRaises(stage6.DataError):
-                    stage6.pin("XYZ", path=p)
-                stage6.pin("d" * 64, path=p)
+                    stage6.pin("XYZ", path=p, regen=lambda: None)
+                stage6.pin("d" * 64, path=p, regen=lambda: None)
                 self.assertIn(f'STAGE6_VRP = "{"d" * 64}"\n', open(p).read())
                 self.assertEqual(sum(ln.startswith("STAGE6_VRP = ") for ln in open(p).read().splitlines()), 1)
                 with self.assertRaises(stage6.DataError):
-                    stage6.pin("e" * 64, path=p)  # không ghim lại
+                    stage6.pin("e" * 64, path=p, regen=lambda: None)  # không ghim lại
             finally:
                 stage6.generate, stage6.STAGE6_VRP = old_gen, old_val
                 stage6.canonical.cache_clear()
@@ -179,8 +180,11 @@ def good_row(cfg="V1_INTEGRATED", **kw):
     code = {c["label"]: c.get("alns_repair", 0) for c in stage6.CONFIGS}[cfg]
     r = {"status": "ok", "config": cfg, "alns_repair": code, "s6_reconstructions": 90, "s6_new_admitted": 40, "s6_new_before_com": 5,
          "s6_reconstruct_seconds": 0.1, "repair_attempts": 100, "repair_infeasible": 8, "repair_timeout": 1, "candidate_timeout": 1,
-         "nb_removed": 500, "search_iterations": 100, "new_best_candidates": 3, "iterations": 100, "epochs": 49}
-    if cfg in ("V2_COMMIT_FIRST", "V3_GREEDY_PAR", "V4_RULES_PAR", "V5_CPHLNS"):
+         "nb_removed": 500, "search_iterations": 100, "new_best_candidates": 3, "iterations": 100, "epochs": 49,
+         "audit": 2, "audit_snapshots": 49, "audit_rejected": 30, "audit_rej_exec_fail": 0, "audit_rej_plan_profitable": 0,
+         "audit_rej_plan_unprofitable": 10, "audit_rej_blocked_by_plan": 15, "audit_rej_blocked_by_exec": 5, "audit_rej_depot_infeasible": 0,
+         "audit_rej_blocked_by_plan_depot_profitable": 6, "audit_rej_blocked_by_exec_depot_profitable": 1}
+    if cfg == "V2_COMMIT_FIRST":
         r["s6_new_before_com"] = 0
     r.update(kw)
     return {k: str(v) for k, v in r.items()}
@@ -193,8 +197,13 @@ class RowChecks(unittest.TestCase):
     def test_good_rows_pass(self):
         for lab in stage6.LABELS:
             self.assertEqual(self.errs(good_row(lab)), [], lab)
-        # CP-HLNS: candidate_timeout có thể gồm ứng viên JCAR
-        self.assertEqual(self.errs(good_row("V5_CPHLNS", s6_reconstructions=91)), [])
+
+    def test_rejection_decomposition_checked(self):
+        self.assertTrue(self.errs(good_row(audit=0)))
+        self.assertTrue(self.errs(good_row(audit_snapshots=48)))
+        self.assertTrue(self.errs(good_row(audit_rej_exec_fail=1)))
+        self.assertTrue(self.errs(good_row(audit_rej_blocked_by_plan=16)), "năm nhóm phải cộng đủ")
+        self.assertTrue(self.errs(good_row(audit_rej_blocked_by_exec="")))
 
     def test_missing_or_malformed_counter(self):
         for k in ("s6_reconstructions", "s6_new_admitted", "s6_new_before_com", "s6_reconstruct_seconds", "alns_repair"):
@@ -206,13 +215,12 @@ class RowChecks(unittest.TestCase):
         self.assertTrue(self.errs(good_row(cfg="V1_INTEGRATED") | {"config": "V9"}))
 
     def test_commit_first_variants_never_insert_new_before_commitments(self):
-        for lab in ("V2_COMMIT_FIRST", "V3_GREEDY_PAR", "V4_RULES_PAR", "V5_CPHLNS"):
-            self.assertTrue(self.errs(good_row(lab, s6_new_before_com=1)), lab)
+        self.assertTrue(self.errs(good_row("V2_COMMIT_FIRST", s6_new_before_com=1)))
+        self.assertEqual(self.errs(good_row("V1_INTEGRATED", s6_new_before_com=7)), [])
 
     def test_reconstruction_accounting(self):
         self.assertTrue(self.errs(good_row(s6_reconstructions=91)))
-        self.assertTrue(self.errs(good_row("V5_CPHLNS", s6_reconstructions=92)))
-        self.assertTrue(self.errs(good_row("V5_CPHLNS", s6_reconstructions=89)))
+        self.assertTrue(self.errs(good_row("V0_DAOB", s6_reconstructions=89)))
 
 
 class RegressCompare(unittest.TestCase):
@@ -351,13 +359,14 @@ class Report(unittest.TestCase):
             self.assertEqual(stage6_report.main(d, out, verify=False), 0)
         txt = open(out).read()
         self.assertIn(stage6_report.PILOT, txt)
-        for h in ("Bảng A", "Bảng B", "Bảng C", "Bảng D", "Phụ lục A", "Phụ lục B", "Phụ lục C", "p_TOST", "Hodges–Lehmann", "Kết luận"):
+        for h in ("Bảng A", "Bảng B", "Bảng B2", "blocked_by_exec", "Bảng C", "Bảng D", "Phụ lục A", "Phụ lục B", "Phụ lục C", "p_TOST",
+                  "Hodges–Lehmann", "Kết luận"):
             self.assertIn(h, txt)
         self.assertEqual(sum(txt.count(v) for v in stage6_report.CASES.values()), 1, "đúng một trường hợp kết luận")
 
     def test_refuses_incomplete_or_wrong_data(self):
         with self.assertRaises(stage6_report.ReportError):
-            stage6_report.main(fake_results(self.tmp, n_runs=71), verify=False)
+            stage6_report.main(fake_results(self.tmp, n_runs=35), verify=False)
         tmp2 = tempfile.mkdtemp()
         try:
             d = fake_results(tmp2)
