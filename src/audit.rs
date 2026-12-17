@@ -59,6 +59,76 @@ pub const TYPE_NAMES: [&str; 4] = ["T2D", "D2T", "T2T", "D2D"];
 /// được nhưng không có lãi > ε_P), 2 tăng lợi nhuận (j đã có lãi trực tiếp).
 pub const CAT_NAMES: [&str; 3] = ["feas_unlock", "econ_unlock", "profit_enh"];
 
+/// Stage 7 (E2b): phân rã đơn mới bị từ chối trên S0 (= kế hoạch sắp công bố; mọi đơn chưa xếp sẽ bị từ chối vĩnh viễn ở
+/// `finalize_admissions`). Ba trạng thái xe, từ chặt tới lỏng:
+///   kế hoạch  — S0 nguyên vẹn;
+///   thực thi  — chỉ giữ các chuyến đã khởi hành (đang chạy hoặc đã xong), bỏ mọi chuyến chưa khởi hành;
+///   ở kho     — mọi xe rảnh ở kho tại thời điểm quyết định (đúng kiểu kiểm của bộ sinh dữ liệu, nhưng với cả truck và drone).
+/// Nhóm (đơn rơi vào nhóm đầu tiên đúng):
+///   0 plan_profitable   chèn được vào S0 và có lãi > ε_P (ALNS bỏ sót)
+///   1 plan_unprofitable chèn được vào S0 nhưng không có lãi
+///   2 blocked_by_plan   không chèn được vào S0, nhưng chèn được khi bỏ các chuyến chưa khởi hành
+///   3 blocked_by_exec   không chèn được kể cả khi bỏ các chuyến chưa khởi hành, nhưng chèn được khi xe rảnh ở kho
+///   4 depot_infeasible  không phục vụ được kể cả khi mọi xe rảnh ở kho
+/// Kèm theo: với mỗi nhóm, số đơn có lãi > ε_P nếu đi chuyến riêng từ kho (`depot_profitable`), tổng giá trị đơn và tổng lợi
+/// nhuận chuyến riêng dương. Nhóm 4 còn tách: truck ở kho phục vụ được không (đối chiếu kiểm tra của bộ sinh dữ liệu).
+pub const REJ_NAMES: [&str; 5] = ["plan_profitable", "plan_unprofitable", "blocked_by_plan", "blocked_by_exec", "depot_infeasible"];
+
+#[derive(Default, Clone)]
+pub struct Rejections {
+    pub count: [u64; 5],
+    pub depot_profitable: [u64; 5],
+    pub value: [f64; 5],
+    pub depot_profit_pos: [f64; 5],
+    pub truck_depot_feasible: u64,
+    pub truck_depot_checked: u64,
+}
+
+/// Lợi nhuận biên tốt nhất của j trên `s` chỉ xét xe loại `only` (None = mọi xe).
+fn best_gain_on(s: &VRPState, j: usize, only: Option<VehicleType>) -> Option<f64> {
+    feasible_positions(s, j).into_iter().filter(|p| only.is_none_or(|v| p.mode == v)).map(|p| s.requests[j].value - p.delta_cost).reduce(f64::max)
+}
+
+/// Phân rã các đơn mới chưa xếp của `s0`; trả bộ đếm và danh sách (j, nhóm, lợi nhuận kế hoạch, thực thi, ở kho).
+pub fn decompose_rejections(s0: &VRPState, eps: f64) -> (Rejections, Vec<serde_json::Value>) {
+    let now = s0.current_time;
+    let mut exec = s0.clone();
+    let mut depot = s0.clone();
+    for v in [VehicleType::Truck, VehicleType::Drone] {
+        for k in 0..s0.fleet(v).len() {
+            exec.lane_mut(v, k).retain(|t| t.has_departed(now));
+            depot.lane_mut(v, k).clear();
+        }
+    }
+    let mut r = Rejections::default();
+    let mut rows = Vec::new();
+    for j in candidates(s0) {
+        let plan = best_gain_on(s0, j, None);
+        let ex = best_gain_on(&exec, j, None);
+        let dep = best_gain_on(&depot, j, None);
+        let cat = match (plan, ex, dep) {
+            (Some(g), _, _) if g > eps => 0,
+            (Some(_), _, _) => 1,
+            (None, Some(_), _) => 2,
+            (None, None, Some(_)) => 3,
+            (None, None, None) => 4,
+        };
+        r.count[cat] += 1;
+        r.value[cat] += s0.requests[j].value;
+        if let Some(g) = dep.filter(|&g| g > eps) {
+            r.depot_profitable[cat] += 1;
+            r.depot_profit_pos[cat] += g;
+        }
+        if cat == 4 {
+            r.truck_depot_checked += 1;
+            r.truck_depot_feasible += u64::from(best_gain_on(&depot, j, Some(VehicleType::Truck)).is_some());
+        }
+        rows.push(json!({"j": j, "cat": REJ_NAMES[cat], "value": s0.requests[j].value, "plan": plan, "exec": ex, "depot": dep,
+                         "can_drone": s0.requests[j].can_drone}));
+    }
+    (r, rows)
+}
+
 /// Biểu đồ tần suất theo thang log (biên dưới 0,1 µs, hệ số 1,25), gộp được giữa các lần chạy; giây.
 #[derive(Clone)]
 pub struct Hist {
@@ -234,6 +304,8 @@ pub struct Auditor {
     pub h_fi: Hist,
     pub seconds: f64,
     pub log: Vec<serde_json::Value>,
+    /// Stage 7 (E2b): phân rã đơn bị từ chối, cộng dồn qua các trạng thái chụp.
+    pub rej: Rejections,
 }
 
 /// S2: lặp {Greedy ITSR-2; `local_improve`} tới khi lợi nhuận tăng ≤ ε_P. Trả (số lượt, chạm giới hạn).
@@ -440,6 +512,17 @@ impl Auditor {
         let p_s0 = profit(s0);
         let n_u0 = s0.unassigned_new().len();
 
+        // Stage 7 (E2b): phân rã đơn bị từ chối trên S0 (chỉ đọc bản sao).
+        let (rej, rej_rows) = decompose_rejections(s0, eps);
+        for k in 0..5 {
+            self.rej.count[k] += rej.count[k];
+            self.rej.depot_profitable[k] += rej.depot_profitable[k];
+            self.rej.value[k] += rej.value[k];
+            self.rej.depot_profit_pos[k] += rej.depot_profit_pos[k];
+        }
+        self.rej.truck_depot_checked += rej.truck_depot_checked;
+        self.rej.truck_depot_feasible += rej.truck_depot_feasible;
+
         // S1
         let t = Instant::now();
         let mut s1 = s0.clone();
@@ -541,7 +624,7 @@ impl Auditor {
             "p_s0": p_s0, "p_s1": p_s1, "p_s2": p_s2, "p_s3": p_s3, "p_fi": p_fi, "s2_rounds": r2, "s2_limit": lim2, "cra_limit": lim3,
             "moves": moves3.iter().map(MoveRec::to_json).collect::<Vec<_>>(), "moves_fi": moves_fi,
             "curve_fi": curve, "g_fi_at": at, "counters_s3": c3.to_json(), "pairs_fi": cf.pairs,
-            "s2_sec": s2_sec, "s3_sec": s3_sec, "fi_sec": fi_sec, "sec": secs, "valid": invalid == 0
+            "s2_sec": s2_sec, "s3_sec": s3_sec, "fi_sec": fi_sec, "sec": secs, "valid": invalid == 0, "rejections": rej_rows
         }));
     }
 
@@ -591,6 +674,13 @@ impl Auditor {
             v.push((format!("audit_pairs_pos_{}", TYPE_NAMES[k]), json!(self.counters.pairs_positive_by_type[k])));
             v.push((format!("audit_anchor_moves_{}", TYPE_NAMES[k]), json!(self.counters.anchor_moves_by_type[k])));
         }
+        for k in 0..5 {
+            v.push((format!("audit_rej_{}", REJ_NAMES[k]), json!(self.rej.count[k])));
+            v.push((format!("audit_rej_{}_depot_profitable", REJ_NAMES[k]), json!(self.rej.depot_profitable[k])));
+            v.push((format!("audit_rej_{}_value", REJ_NAMES[k]), json!(self.rej.value[k])));
+            v.push((format!("audit_rej_{}_depot_profit", REJ_NAMES[k]), json!(self.rej.depot_profit_pos[k])));
+        }
+        v.push(("audit_rej_depot_infeasible_truck_ok".into(), json!(self.rej.truck_depot_feasible)));
         for (name, h) in [("anchor", &self.h_anchor), ("pair", &self.h_pair), ("s3", &self.h_s3), ("fi", &self.h_fi), ("s2", &self.h_s2)] {
             v.push((format!("audit_t_{}_mean", name), json!(if h.n > 0 { h.sum / h.n as f64 } else { 0.0 })));
             v.push((format!("audit_t_{}_p50", name), json!(h.quantile(0.5))));
@@ -690,6 +780,21 @@ mod tests {
         let want = -(0.4 * 22.0 - 2.0) + 20.0 - (10.0 + 5f64.sqrt() + 145f64.sqrt() - 20.0);
         assert!((a.g_cra - want).abs() < 1e-6, "{} ≠ {}", a.g_cra, want);
         assert_eq!((a.counters.invalid, a.counters.pred_mismatch), (0, 0));
+    }
+
+    /// E2b: ở trạng thái dựng tay, j không chèn được vào kế hoạch (quá sức chứa), nhưng chuyến duy nhất CHƯA khởi hành (t = 0 =
+    /// lúc quyết định), nên bỏ chuyến chưa khởi hành là chèn được: nhóm "blocked_by_plan"; chuyến riêng từ kho có lãi 100 − 24,08.
+    #[test]
+    fn rejection_decomposition_classifies_blocked_by_plan() {
+        let st = unlock_state(CommitmentPolicy::Flexible);
+        let (r, rows) = decompose_rejections(&st, 1e-6);
+        assert_eq!((r.count, r.depot_profitable), ([0, 0, 1, 0, 0], [0, 0, 1, 0, 0]));
+        assert!((r.depot_profit_pos[2] - (100.0 - 2.0 * 145f64.sqrt())).abs() < 1e-6, "{:?}", rows);
+        // Khi chuyến của xe tải đã khởi hành (lúc quyết định muộn hơn), xe tải vẫn bận: j bị chặn bởi xe đang thực thi.
+        let mut st2 = st.clone();
+        st2.current_time = 1.0;
+        let (r2, _) = decompose_rejections(&st2, 1e-6);
+        assert_eq!(r2.count, [0, 0, 0, 1, 0]);
     }
 
     #[test]
